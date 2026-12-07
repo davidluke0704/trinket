@@ -1,0 +1,36 @@
+# All website files sit at the top of the repository; the build copies them
+# into "dist" (pages at the top, everything else in dist/assets).
+[build]
+  command = "mkdir -p dist/assets && cp index.html admin.html policies.html _redirects dist/ && cp *.js *.css *.jpg *.svg dist/assets/"
+  publish = "dist"
+  functions = "netlify/functions"
+
+[functions]
+  node_bundler = "esbuild"
+  external_node_modules = ["firebase-admin"]
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=()"
+    Strict-Transport-Security = "max-age=31536000"
+
+[[headers]]
+  for = "/admin.html"
+  [headers.values]
+    X-Robots-Tag = "noindex, nofollow"
+    X-Frame-Options = "DENY"
+    Cache-Control = "no-store"
+
+# Owner studio address (also in site/_redirects)
+[[redirects]]
+  from = "/owner"
+  to = "/admin.html"
+  status = 200
+
+[[redirects]]
+  from = "/owner/"
+  to = "/admin.html"
+  status = 200

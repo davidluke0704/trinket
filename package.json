@@ -1,0 +1,9 @@
+{
+  "name": "trinket-shop",
+  "private": true,
+  "description": "Trinket by Sheela Daniel: shop, owner studio and secure checkout",
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "firebase-admin": "^12.7.0"
+  }
+}

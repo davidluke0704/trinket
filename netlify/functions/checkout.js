@@ -1,5 +1,8 @@
 /* Trinket secure checkout (one self-contained file).
    Lives at netlify/functions/checkout.js in the GitHub repository. */
+/* Server-side helpers shared by the checkout and webhook functions.
+   Runs on Netlify with the Firebase Admin SDK, so it can read cost prices,
+   change stock and write orders/payments that the browser is not allowed to. */
 const admin = require("firebase-admin");
 const crypto = require("crypto");
 const Calc = require("../../trinket-calc.js");
@@ -142,22 +145,26 @@ exports.handler = async (event) => {
 
     if (body.action === "create") {
       const method = body.method;
-      if (!["upi", "card", "cod"].includes(method)) throw new HttpError(400, "Choose UPI, card or cash on delivery.");
+      if (!["upi", "card", "cod", "upi_direct"].includes(method)) throw new HttpError(400, "Choose UPI or cash on delivery.");
       const q = await quote(body.cart, body.promoCode);
       if (q.problems.length) throw new HttpError(409, q.problems.join(" "));
-      if (method !== "cod" && !(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET)) throw new HttpError(400, "Card and UPI payments aren't switched on yet. Please choose cash on delivery.");
+      const store = await settings();
+      if (method === "upi_direct" && !store.upiId) throw new HttpError(400, "UPI payments aren't set up yet. Please choose cash on delivery.");
+      if (method !== "cod" && method !== "upi_direct" && !(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET)) throw new HttpError(400, "Card and UPI payments aren't switched on yet. Please choose cash on delivery.");
       if (method === "cod" && !q.totals.codAllowed) throw new HttpError(400, `Cash on delivery starts at ${Calc.inr(q.totals.codMin)}.`);
       const address = cleanAddress(body.address);
       const id = "TK" + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 4).toUpperCase();
       const order = {
         uid: user.uid, customer: { name: address.name, email: user.email || "", phone: address.phone }, address,
         lines: q.lines, totals: q.totals, promoCode: q.totals.promoCode, method, createdAt: Date.now(),
-        status: method === "cod" ? "placed" : "awaiting_payment", paymentStatus: method === "cod" ? "cod_due" : "pending",
+        status: method === "cod" || method === "upi_direct" ? "placed" : "awaiting_payment",
+        paymentStatus: method === "cod" ? "cod_due" : method === "upi_direct" ? "upi_pending" : "pending",
         history: [{ status: "placed", at: Date.now() }]
       };
       delete order.totals.promo;
+      if (method === "upi_direct") order.payTo = { upiId: store.upiId, name: store.upiName || "Trinket" };
 
-      if (method === "cod") {
+      if (method === "cod" || method === "upi_direct") {
         // Take stock now, inside a transaction, so two people can't buy the last piece.
         await db.runTransaction(async (tx) => {
           const refs = q.lines.map((l) => db.collection("products").doc(l.id));
@@ -177,6 +184,27 @@ exports.handler = async (event) => {
       order.razorpayOrderId = rz.id;
       await db.collection("orders").doc(id).set(order);
       return json(200, { order: Object.assign({ id }, order), keyId: process.env.RAZORPAY_KEY_ID, razorpayOrderId: rz.id, amount: rz.amount });
+    }
+
+    // Direct UPI: the customer sends the 12-digit UPI transaction ID; the owner checks it by hand.
+    if (body.action === "utr") {
+      const utr = String(body.utr || "").replace(/\s/g, "");
+      if (!/^\d{12}$/.test(utr)) throw new HttpError(400, "The UPI transaction ID (UTR) is the 12-digit number in your UPI app's payment details.");
+      const ref = db.collection("orders").doc(String(body.orderId || ""));
+      const payRef = db.collection("payments").doc("UPI-" + utr);
+      const order = await db.runTransaction(async (tx) => {
+        const snap = await tx.get(ref);
+        if (!snap.exists) throw new HttpError(404, "Order not found.");
+        const o = snap.data();
+        if (o.uid !== user.uid) throw new HttpError(403, "This order belongs to another account.");
+        if (o.method !== "upi_direct" || !["upi_pending", "upi_verify"].includes(o.paymentStatus) || o.status === "cancelled") throw new HttpError(400, "This order doesn't need a UPI payment.");
+        const used = await tx.get(payRef);
+        if (used.exists && used.data().orderId !== ref.id) throw new HttpError(409, "That transaction ID was already used for another order.");
+        tx.set(payRef, { orderId: ref.id, method: "upi", amount: o.totals.total, utr, status: "pending_verification", verified: false, createdAt: Date.now(), customer: o.customer.name });
+        tx.update(ref, { paymentStatus: "upi_verify", utr, history: admin.firestore.FieldValue.arrayUnion({ status: "utr_sent", at: Date.now() }) });
+        return Object.assign({ id: ref.id }, o, { paymentStatus: "upi_verify", utr });
+      });
+      return json(200, { order });
     }
 
     if (body.action === "verify") {

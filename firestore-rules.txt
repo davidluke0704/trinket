@@ -1,0 +1,81 @@
+rules_version = '2';
+// Trinket security rules. Paste into Firebase console > Firestore > Rules.
+// Free Spark plan: owner signs in with email + password; locked by user ID below.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // OWNER: paste the owner's User UID from Firebase console > Authentication > Users
+    // (the account for davidsregime@gmail.com). Already filled in.
+    function isOwner() {
+      return request.auth != null
+        && request.auth.uid == 'VL9w54XpKtOCQUZKVNbhlBaRMOo2';
+    }
+    function signedIn() { return request.auth != null; }
+
+    // Pieces: anyone can look. Only the owner edits.
+    // Shoppers may only add +1 to the view counter.
+    match /products/{id} {
+      allow read: if true;
+      allow create, delete: if isOwner();
+      allow update: if isOwner()
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['views'])
+            && request.resource.data.views == resource.data.views + 1);
+    }
+
+    // Full-size photos of each piece (kept in the database on the free plan).
+    match /photos/{id} {
+      allow read: if true;
+      allow write: if isOwner();
+    }
+
+    // Cost prices are private to the owner (used for profit).
+    match /costs/{id} {
+      allow read, write: if isOwner();
+    }
+
+    // Promo codes: only codes marked "show in shop" are readable by shoppers.
+    // Private codes are checked by the checkout server, never sent to the browser.
+    match /promos/{code} {
+      allow read: if isOwner() || resource.data.public == true;
+      allow write: if isOwner();
+    }
+
+    match /settings/{doc} {
+      allow read: if true;
+      allow write: if isOwner();
+    }
+
+    // Orders are created only by the checkout server (Admin SDK bypasses rules).
+    // A customer can read their own orders; the owner can read all and update status.
+    match /orders/{id} {
+      allow read: if isOwner() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow update: if isOwner();
+      allow create, delete: if false;
+    }
+
+    // Payments audit: written by the server. The owner can only add a
+    // cash-collected record when a COD order is delivered. Nobody edits or deletes.
+    match /payments/{id} {
+      allow read: if isOwner();
+      allow create: if isOwner() && request.resource.data.method == 'cod'
+                    && request.resource.data.status == 'cod_collected';
+      // Owner confirms or refunds a direct UPI payment (only these fields can change).
+      allow update: if isOwner() && resource.data.method == 'upi'
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'verified', 'verifiedAt', 'refundedAt', 'note']);
+      allow delete: if false;
+    }
+
+    // Customer profiles: each person their own; owner reads all.
+    match /users/{uid} {
+      allow read: if isOwner() || (signedIn() && request.auth.uid == uid);
+      allow create, update: if signedIn() && request.auth.uid == uid;
+      allow delete: if false;
+    }
+
+    // Activity log: owner can add entries but never change or remove them.
+    match /audit/{id} {
+      allow read, create: if isOwner();
+      allow update, delete: if false;
+    }
+  }
+}

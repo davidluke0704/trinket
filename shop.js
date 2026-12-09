@@ -387,23 +387,11 @@
     var to = o.payTo || { upiId: S.settings.upiId, name: S.settings.upiName || "Trinket" };
     return "upi://pay?pa=" + encodeURIComponent(to.upiId) + "&pn=" + encodeURIComponent(to.name || "Trinket") + "&am=" + Number(o.totals.total).toFixed(2) + "&cu=INR&tn=" + encodeURIComponent("Trinket " + o.id);
   }
-  var UPI_APPS = [
-    { key: "gpay", name: "Google Pay", pkg: "com.google.android.apps.nbu.paisa.user", ios: "gpay://upi/pay?" },
-    { key: "phonepe", name: "PhonePe", pkg: "com.phonepe.app", ios: "phonepe://pay?" },
-    { key: "paytm", name: "Paytm", pkg: "net.one97.paytm", ios: "paytmmp://pay?" }
-  ];
-  function upiAppLink(o, app) {
-    var q = upiLink(o).replace("upi://pay?", "");
-    var ua = navigator.userAgent || "";
-    if (/android/i.test(ua)) return "intent://pay?" + q + "#Intent;scheme=upi;package=" + app.pkg + ";end";
-    return app.ios + q;
-  }
   function upiAppButtons(o) {
     var mobile = /android|iphone|ipad|ipod/i.test(navigator.userAgent || "");
-    if (!mobile) return '<p class="hint upi-desk">Scan the QR code with Google Pay, PhonePe or Paytm on your phone.</p>';
-    return '<div class="upi-apps"><span class="hint">Pay with</span><div class="upi-app-row">' +
-      UPI_APPS.map(function (a) { return '<a class="upi-app-btn upi-' + a.key + '" href="' + esc(upiAppLink(o, a)) + '">' + a.name + "</a>"; }).join("") +
-      '</div><a class="upi-other" href="' + esc(upiLink(o)) + '">Other UPI app</a></div>';
+    if (!mobile) return '<p class="hint upi-desk">Open Google Pay, PhonePe or Paytm on your phone and scan this QR code.</p>';
+    return '<div class="upi-apps"><button type="button" class="btn btn-primary btn-block" data-act="save-qr" data-order="' + esc(o.id) + '">' + I("check", 18) + " Save QR to my phone</button>" +
+      '<ol class="upi-how upi-phone"><li>Tap <b>Save QR to my phone</b>.</li><li>Open <b>Google Pay</b>, <b>PhonePe</b> or <b>Paytm</b> and tap <b>Scan QR</b>.</li><li>Tap the <b>gallery / photo</b> icon and pick the saved QR. The amount fills in by itself.</li></ol></div>';
   }
   function openUpiPay(o) {
     bag = []; promoCode = ""; saveBag(); closeSheet("bag");
@@ -496,6 +484,20 @@
       case "done-orders": closeSheet("checkout"); openAccount(); break;
       case "pay-later": closeSheet("checkout"); openAccount(); toast(I("info", 18) + "<span>Your order is saved. Tap <b>Pay now by UPI</b> in your orders when you're ready.</span>", "", 5000); break;
       case "paynow": if (myOrderCache[id]) { closeSheet("account"); openUpiPay(myOrderCache[id]); } break;
+      case "save-qr": (function () {
+          var box = document.getElementById("upi-qr"); if (!box) return;
+          var cv = box.querySelector("canvas"), img = box.querySelector("img");
+          var src = cv ? cv.toDataURL("image/png") : (img && img.src);
+          if (!src) { toast("<span>QR is still loading. Try again in a second.</span>"); return; }
+          var out = document.createElement("canvas"); out.width = 300; out.height = 300;
+          var g = out.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, 300, 300);
+          var im = new Image(); im.onload = function () {
+            g.drawImage(im, 40, 40, 220, 220);
+            var a = document.createElement("a"); a.href = out.toDataURL("image/png"); a.download = "Trinket-pay-" + (t.dataset.order || "order") + ".png";
+            document.body.appendChild(a); a.click(); a.remove();
+            toast(I("check", 18) + "<span>QR saved. If it opened as a picture, press and hold it to save.</span>");
+          }; im.src = src;
+        })(); break;
       case "copy-upi": try { await navigator.clipboard.writeText(t.dataset.v); toast(I("check", 18) + "<span>UPI ID copied.</span>"); } catch (err) { var r = document.createRange(); r.selectNodeContents(document.getElementById("upi-id-text")); var sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); } break;
       case "owner": if (window.TRINKET_SHOW_ADMIN) window.TRINKET_SHOW_ADMIN(); else location.href = "admin.html"; break;
     }

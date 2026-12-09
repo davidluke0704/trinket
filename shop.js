@@ -387,13 +387,31 @@
     var to = o.payTo || { upiId: S.settings.upiId, name: S.settings.upiName || "Trinket" };
     return "upi://pay?pa=" + encodeURIComponent(to.upiId) + "&pn=" + encodeURIComponent(to.name || "Trinket") + "&am=" + Number(o.totals.total).toFixed(2) + "&cu=INR&tn=" + encodeURIComponent("Trinket " + o.id);
   }
+  var UPI_APPS = [
+    { key: "gpay", name: "Google Pay", pkg: "com.google.android.apps.nbu.paisa.user", ios: "gpay://upi/pay?" },
+    { key: "phonepe", name: "PhonePe", pkg: "com.phonepe.app", ios: "phonepe://pay?" },
+    { key: "paytm", name: "Paytm", pkg: "net.one97.paytm", ios: "paytmmp://pay?" }
+  ];
+  function upiAppLink(o, app) {
+    var q = upiLink(o).replace("upi://pay?", "");
+    var ua = navigator.userAgent || "";
+    if (/android/i.test(ua)) return "intent://pay?" + q + "#Intent;scheme=upi;package=" + app.pkg + ";end";
+    return app.ios + q;
+  }
+  function upiAppButtons(o) {
+    var mobile = /android|iphone|ipad|ipod/i.test(navigator.userAgent || "");
+    if (!mobile) return '<p class="hint upi-desk">Scan the QR code with Google Pay, PhonePe or Paytm on your phone.</p>';
+    return '<div class="upi-apps"><span class="hint">Pay with</span><div class="upi-app-row">' +
+      UPI_APPS.map(function (a) { return '<a class="upi-app-btn upi-' + a.key + '" href="' + esc(upiAppLink(o, a)) + '">' + a.name + "</a>"; }).join("") +
+      '</div><a class="upi-other" href="' + esc(upiLink(o)) + '">Other UPI app</a></div>';
+  }
   function openUpiPay(o) {
     bag = []; promoCode = ""; saveBag(); closeSheet("bag");
     var to = o.payTo || { upiId: S.settings.upiId, name: S.settings.upiName || "Trinket" };
     sheet("checkout", "full", "Pay by UPI", '<div class="upi-pay">' +
       '<div class="upi-amt"><span class="muted">Order <b class="mono">' + esc(o.id) + '</b> is reserved for you. Pay</span><b class="num">' + inr(o.totals.total) + "</b></div>" +
-      '<div class="upi-grid"><div class="upi-qr-box"><div id="upi-qr" aria-label="UPI QR code"></div><span class="hint">Scan with any UPI app</span></div>' +
-      '<div class="upi-steps"><a class="btn btn-primary btn-block upi-app" href="' + esc(upiLink(o)) + '">' + I("upi", 18) + " Open my UPI app</a>" +
+      '<div class="upi-grid"><div class="upi-qr-box"><div id="upi-qr" aria-label="UPI QR code"></div><span class="hint">Scan with Google Pay, PhonePe or Paytm</span></div>' +
+      '<div class="upi-steps">' + upiAppButtons(o) +
       '<div class="upi-id"><span class="hint">Or pay to this UPI ID</span><div><b class="mono" id="upi-id-text">' + esc(to.upiId) + '</b><button type="button" class="btn btn-quiet btn-sm" data-act="copy-upi" data-v="' + esc(to.upiId) + '">' + I("copy", 15) + " Copy</button></div><span class=\"hint\">Name shown: " + esc(to.name || "Trinket") + "</span></div>" +
       '<ol class="upi-how"><li>Pay exactly <b>' + inr(o.totals.total) + "</b>.</li><li>Open the payment in your UPI app and find the <b>UPI transaction ID / UTR</b> (12 digits).</li><li>Type it below so we can match your payment.</li></ol>" +
       '<form class="form-grid" data-form="utr"><input type="hidden" name="order" value="' + esc(o.id) + '"><label class="field"><span>UPI transaction ID (UTR)</span><input class="input mono" id="utr-in" name="utr" inputmode="numeric" maxlength="14" placeholder="12-digit number" autocomplete="off" required></label>' +

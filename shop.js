@@ -315,16 +315,19 @@
       '<h3 style="font-size:20px;margin-bottom:10px">Your orders</h3><div class="olist">' +
       (orders.length ? orders.map(function (o) {
         var tone = o.status === "delivered" ? "ok" : o.status === "cancelled" ? "bad" : "gold";
+        myOrderCache[o.id] = o;
+        var payNow = o.method === "upi_direct" && o.paymentStatus === "upi_pending" && o.status !== "cancelled";
         return '<div class="ocard"><div class="top"><b class="mono">' + esc(o.id) + '</b><span class="chip ' + tone + '">' + (statusText[o.status] || o.status) + "</span></div>" +
           '<div class="muted" style="font-size:13px">' + new Date(o.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) + " · " +
           o.lines.map(function (l) { return esc(l.name) + (l.qty > 1 ? " ×" + l.qty : ""); }).join(", ") + "</div>" +
-          '<div class="top"><span class="muted" style="font-size:13px">' + payLabel(o) + '</span><b class="num">' + inr(o.totals.total) + "</b></div></div>";
+          '<div class="top"><span class="muted" style="font-size:13px">' + payLabel(o) + '</span><b class="num">' + inr(o.totals.total) + "</b></div>" +
+          (payNow ? '<button class="btn btn-primary btn-sm" data-act="paynow" data-id="' + esc(o.id) + '">' + I("upi", 16) + " Pay now by UPI</button>" : "") + "</div>";
       }).join("") : '<p class="muted">No orders yet.</p>') + "</div>";
     sheet("account", "right", "Your account", body, '<button class="btn btn-line btn-block" data-act="signout">' + I("logout", 18) + " Sign out</button>");
   }
   function payLabel(o) {
-    var m = { card: "Card", upi: "UPI", cod: "Cash on delivery" }[o.method] || o.method;
-    var s = { paid: "paid", pending: "not paid", cod_due: "pay on delivery", cod_collected: "paid" }[o.paymentStatus] || o.paymentStatus;
+    var m = { card: "Card", upi: "UPI", upi_direct: "UPI", cod: "Cash on delivery" }[o.method] || o.method;
+    var s = { paid: "paid", pending: "not paid", cod_due: "pay on delivery", cod_collected: "paid", upi_pending: "waiting for your payment", upi_verify: "payment being checked", refunded: "refunded", not_received: "payment not received" }[o.paymentStatus] || o.paymentStatus;
     return m + " · " + s;
   }
   function openWishlist() {
@@ -342,7 +345,10 @@
     var t = q.totals, a = store("trinket.addr") || {};
     if (payMethod === "cod" && !t.codAllowed) payMethod = "upi";
     var u = TK.user, online = TK.cfg.onlinePayments !== false;
-    if (!online) payMethod = "cod";
+    var direct = !online && !!S.settings.upiId;
+    if (!online && payMethod !== "cod" && payMethod !== "upi_direct") payMethod = direct ? "upi_direct" : "cod";
+    if (payMethod === "upi_direct" && !direct) payMethod = "cod";
+    if (payMethod === "cod" && !t.codAllowed && direct) payMethod = "upi_direct";
     function opt(id, icon, title, sub, off) {
       return '<label class="' + (off ? "off" : "") + '"><input type="radio" name="pay" value="' + id + '"' + (payMethod === id ? " checked" : "") + (off ? " disabled" : "") + '><span><span class="pt">' + I(icon, 20) + title + '</span><span class="ps">' + sub + "</span></span></label>";
     }
@@ -357,8 +363,9 @@
       '</div><h3 style="margin-top:28px"><span class="step">02</span>Payment</h3><div class="paym" id="paym">' +
         (online ? opt("upi", "upi", "UPI", "GPay, PhonePe, Paytm or any UPI app") +
         opt("card", "card", "Credit or debit card", "Visa, Mastercard, RuPay") : "") +
+        (direct ? opt("upi_direct", "upi", "UPI", "Pay from PhonePe, GPay, Paytm or any UPI app") : "") +
         opt("cod", "cash", "Cash on delivery", t.codAllowed ? "Pay when your order arrives" : "Available on orders of " + inr(t.codMin) + " and above. Add " + inr(t.codShort) + " more.", !t.codAllowed) +
-      '</div><p class="secure" style="margin-top:12px">' + I("shield", 18) + (online ? "Card and UPI payments are handled by Razorpay. Trinket never sees or stores your card number." : "Card and UPI payments are coming soon.") + "</p>" +
+      '</div><p class="secure" style="margin-top:12px">' + I("shield", 18) + (online ? "Card and UPI payments are handled by Razorpay. Trinket never sees or stores your card number." : direct ? "UPI payments go straight to Trinket's bank account. We confirm your order once the payment shows up." : "Online payments are coming soon.") + "</p>" +
       '</section><section class="co-sum"><h3>Order summary</h3>' +
         q.lines.map(function (l) { return '<div class="line" style="grid-template-columns:52px 1fr auto"><img src="' + img(prod(l.id) || {}) + '" alt="" style="width:52px;height:64px"><div><div class="ln" style="font-size:15px">' + esc(l.name) + '</div><div class="muted" style="font-size:12.5px">Qty ' + l.qty + '</div></div><b class="num">' + inr(l.price * l.qty) + "</b></div>"; }).join("") +
         '<div style="margin:6px 0 14px">' + promoHtml(t) + "</div>" + sumHtml(t) +
@@ -366,7 +373,37 @@
       "</section></form>";
     sheet("checkout", "full", "Checkout", body);
   }
-  function goText(t) { return payMethod === "cod" ? "Place order · " + inr(t.total) : "Pay " + inr(t.total); }
+  function goText(t) { return payMethod === "cod" ? "Place order · " + inr(t.total) : payMethod === "upi_direct" ? "Place order and pay " + inr(t.total) + " by UPI" : "Pay " + inr(t.total); }
+
+  // Direct UPI: show the QR code / app button, then ask for the 12-digit transaction ID.
+  function loadQr() {
+    return new Promise(function (res, rej) {
+      if (window.QRCode) return res();
+      var sc = document.createElement("script"); sc.src = "https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js";
+      sc.onload = res; sc.onerror = rej; document.head.appendChild(sc);
+    });
+  }
+  function upiLink(o) {
+    var to = o.payTo || { upiId: S.settings.upiId, name: S.settings.upiName || "Trinket" };
+    return "upi://pay?pa=" + encodeURIComponent(to.upiId) + "&pn=" + encodeURIComponent(to.name || "Trinket") + "&am=" + Number(o.totals.total).toFixed(2) + "&cu=INR&tn=" + encodeURIComponent("Trinket " + o.id);
+  }
+  function openUpiPay(o) {
+    bag = []; promoCode = ""; saveBag(); closeSheet("bag");
+    var to = o.payTo || { upiId: S.settings.upiId, name: S.settings.upiName || "Trinket" };
+    sheet("checkout", "full", "Pay by UPI", '<div class="upi-pay">' +
+      '<div class="upi-amt"><span class="muted">Order <b class="mono">' + esc(o.id) + '</b> is reserved for you. Pay</span><b class="num">' + inr(o.totals.total) + "</b></div>" +
+      '<div class="upi-grid"><div class="upi-qr-box"><div id="upi-qr" aria-label="UPI QR code"></div><span class="hint">Scan with any UPI app</span></div>' +
+      '<div class="upi-steps"><a class="btn btn-primary btn-block upi-app" href="' + esc(upiLink(o)) + '">' + I("upi", 18) + " Open my UPI app</a>" +
+      '<div class="upi-id"><span class="hint">Or pay to this UPI ID</span><div><b class="mono" id="upi-id-text">' + esc(to.upiId) + '</b><button type="button" class="btn btn-quiet btn-sm" data-act="copy-upi" data-v="' + esc(to.upiId) + '">' + I("copy", 15) + " Copy</button></div><span class=\"hint\">Name shown: " + esc(to.name || "Trinket") + "</span></div>" +
+      '<ol class="upi-how"><li>Pay exactly <b>' + inr(o.totals.total) + "</b>.</li><li>Open the payment in your UPI app and find the <b>UPI transaction ID / UTR</b> (12 digits).</li><li>Type it below so we can match your payment.</li></ol>" +
+      '<form class="form-grid" data-form="utr"><input type="hidden" name="order" value="' + esc(o.id) + '"><label class="field"><span>UPI transaction ID (UTR)</span><input class="input mono" id="utr-in" name="utr" inputmode="numeric" maxlength="14" placeholder="12-digit number" autocomplete="off" required></label>' +
+      '<div class="err" id="utr-err"></div><button class="btn btn-primary btn-block">' + I("check", 18) + " I've paid</button><button type=\"button\" class=\"btn btn-quiet btn-sm\" data-act=\"pay-later\">I'll pay later from my account</button></form></div></div></div>");
+    loadQr().then(function () {
+      var box = document.getElementById("upi-qr"); if (!box) return;
+      box.innerHTML = ""; new window.QRCode(box, { text: upiLink(o), width: 220, height: 220, correctLevel: window.QRCode.CorrectLevel.M });
+    }).catch(function () { var box = document.getElementById("upi-qr"); if (box) box.innerHTML = '<p class="hint">QR code couldn\'t load. Use the UPI ID instead.</p>'; });
+  }
+  var myOrderCache = {};
 
   // Practice gateway used only in demo mode
   function demoGateway(o) {
@@ -396,7 +433,7 @@
     bag = []; promoCode = ""; saveBag();
     sheet("checkout", "full", "Thank you", '<div class="done"><div class="seal">' + I("check", 44) + '</div><div class="sign" style="font-size:54px">Thank you</div>' +
       "<h2 style=\"font-size:26px\">Order <span class=\"mono\">" + esc(o.id) + "</span> is confirmed</h2><p class=\"muted\" style=\"max-width:44ch;margin:0\">" +
-      (o.method === "cod" ? "Please keep " + inr(o.totals.total) + " ready when it arrives." : "We received your payment of " + inr(o.totals.total) + ".") +
+      (o.method === "cod" ? "Please keep " + inr(o.totals.total) + " ready when it arrives." : o.method === "upi_direct" ? "We've got your UPI transaction ID and will confirm your payment of " + inr(o.totals.total) + " shortly." : "We received your payment of " + inr(o.totals.total) + ".") +
       " You'll find it any time under Account.</p><div class=\"ctas\" style=\"display:flex;gap:10px;flex-wrap:wrap;justify-content:center\"><button class=\"btn btn-primary\" data-act=\"done-shop\">Keep browsing</button><button class=\"btn btn-line\" data-act=\"done-orders\">See my orders</button></div></div>");
     closeSheet("bag"); refresh();
   }
@@ -439,6 +476,9 @@
       case "signout": await TK.signOut(); closeSheet("account"); toast("Signed out."); break;
       case "done-shop": closeSheet("checkout"); break;
       case "done-orders": closeSheet("checkout"); openAccount(); break;
+      case "pay-later": closeSheet("checkout"); openAccount(); toast(I("info", 18) + "<span>Your order is saved. Tap <b>Pay now by UPI</b> in your orders when you're ready.</span>", "", 5000); break;
+      case "paynow": if (myOrderCache[id]) { closeSheet("account"); openUpiPay(myOrderCache[id]); } break;
+      case "copy-upi": try { await navigator.clipboard.writeText(t.dataset.v); toast(I("check", 18) + "<span>UPI ID copied.</span>"); } catch (err) { var r = document.createRange(); r.selectNodeContents(document.getElementById("upi-id-text")); var sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); } break;
       case "owner": if (window.TRINKET_SHOW_ADMIN) window.TRINKET_SHOW_ADMIN(); else location.href = "admin.html"; break;
     }
   });
@@ -465,6 +505,7 @@
         if (otpSession.demoCode) toast(I("phone", 18) + '<span>Demo SMS to ' + esc(TK.prettyPhone(otpSession.phone)) + ': your Trinket code is <b class="mono">' + otpSession.demoCode + "</b></span>", "demo", 15000);
       }
       else if (kind === "otp") { await otpSession.confirm(d.code); authDone(); }
+      else if (kind === "utr") { var od = await TK.submitUtr(d.order, d.utr); orderDone(Object.assign({ id: d.order, method: "upi_direct", totals: od && od.totals ? od.totals : { total: 0 } }, od || {})); }
       else if (kind === "name") { await TK.updateProfile({ name: d.name }); openAccount(); }
       else if (kind === "checkout") {
         if (!/^\d{6}$/.test(d.pin)) return fail("PIN code should be 6 digits.");
@@ -474,7 +515,7 @@
         var cart = bag.map(function (l) { return { id: l.id, qty: l.qty }; });
         document.getElementById("co-go-t").textContent = payMethod === "cod" ? "Placing order…" : "Opening payment…";
         var o = await TK.placeOrder({ cart: cart, promoCode: promoCode, address: addr, method: payMethod }, { demoGateway: demoGateway });
-        orderDone(o);
+        if (o.method === "upi_direct") openUpiPay(o); else orderDone(o);
       }
     } catch (x) {
       fail(x.message || String(x));

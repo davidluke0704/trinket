@@ -284,11 +284,15 @@
           if (p.stock < l.qty) throw new Error(p.stock ? "Only " + p.stock + " left of " + p.name + "." : p.name + " just sold out.");
         });
         if (o.method === "cod" && !q.totals.codAllowed) throw new Error("Cash on delivery starts at " + C.inr(q.totals.codMin) + ".");
+        if (o.method === "upi_direct" && !d.settings.upiId) throw new Error("UPI payments aren't set up yet. Please choose cash on delivery.");
         var order = { id: "TK" + (24200 + d.orders.length), uid: TK.user.uid, customer: { name: o.address.name, email: TK.user.email, phone: o.address.phone },
           address: o.address, lines: q.lines, totals: q.totals, promoCode: q.totals.promoCode, method: o.method,
           paymentStatus: o.method === "cod" ? "cod_due" : "pending", status: o.method === "cod" ? "placed" : "awaiting_payment", createdAt: Date.now(),
           history: [{ status: "placed", at: Date.now() }] };
-        if (o.method !== "cod") {
+        if (o.method === "upi_direct") {
+          order.paymentStatus = "upi_pending"; order.status = "placed";
+          order.payTo = { upiId: d.settings.upiId, name: d.settings.upiName || "Trinket" };
+        } else if (o.method !== "cod") {
           var gw = "order_demo" + Date.now().toString(36);
           var r = await ui.demoGateway({ amount: q.totals.total, method: o.method, orderId: order.id });
           d.payments.unshift({ id: TK.uid("PAY"), orderId: order.id, method: r.method || o.method, amount: q.totals.total, status: r.ok ? "captured" : "failed",
@@ -301,6 +305,26 @@
         if (order.promoCode) { var pr = d.promos.filter(function (p) { return p.code === order.promoCode; })[0]; if (pr) pr.used = (pr.used || 0) + 1; }
         d.orders.unshift(order); save();
         return order;
+      },
+      submitUtr: async function (orderId, utr) {
+        utr = String(utr || "").replace(/\s/g, "");
+        if (!/^\d{12}$/.test(utr)) throw new Error("The UPI transaction ID (UTR) is the 12-digit number in your UPI app's payment details.");
+        var d = load(), o = d.orders.filter(function (x) { return x.id === orderId; })[0];
+        if (!o || !TK.user || o.uid !== TK.user.uid) throw new Error("Order not found.");
+        if (d.payments.some(function (p) { return p.utr === utr && p.orderId !== orderId; })) throw new Error("That transaction ID was already used for another order.");
+        if (o.paymentStatus !== "upi_pending" && o.paymentStatus !== "upi_verify") throw new Error("This order doesn't need a UPI payment.");
+        o.paymentStatus = "upi_verify"; o.utr = utr;
+        d.payments = d.payments.filter(function (p) { return !(p.orderId === orderId && p.status === "pending_verification"); });
+        d.payments.unshift({ id: "UPI-" + utr, orderId: orderId, method: "upi", amount: o.totals.total, utr: utr, status: "pending_verification", verified: false, createdAt: Date.now(), customer: o.customer.name });
+        save(); return o;
+      },
+      markUpi: async function (orderId, result) {
+        var d = load(), o = d.orders.filter(function (x) { return x.id === orderId; })[0];
+        var pay = d.payments.filter(function (p) { return p.orderId === orderId && p.method === "upi" && p.utr === o.utr; })[0];
+        if (result === "paid") { o.paymentStatus = "paid"; if (pay) { pay.status = "upi_received"; pay.verified = true; pay.verifiedAt = Date.now(); } }
+        else if (result === "refunded") { o.paymentStatus = "refunded"; if (pay) { pay.status = "refunded"; pay.refundedAt = Date.now(); } }
+        else if (result === "not_received") { if (pay) { pay.status = "not_received"; pay.note = "Owner could not find this payment"; } o.paymentStatus = "not_received"; save(); return E.setOrderStatus(orderId, "cancelled"); }
+        save();
       },
       myOrders: async function () { return load().orders.filter(function (o) { return TK.user && o.uid === TK.user.uid; }); },
       orders: async function () { return load().orders.slice(); },
@@ -440,7 +464,7 @@
       quote: async function (cart, code) { return api({ action: "quote", cart: cart, promoCode: code || "" }); },
       placeOrder: async function (o) {
         var r = await api({ action: "create", cart: o.cart, promoCode: o.promoCode || "", address: o.address, method: o.method }, true);
-        if (o.method === "cod") return r.order;
+        if (o.method === "cod" || o.method === "upi_direct") return r.order;
         await loadScript("https://checkout.razorpay.com/v1/checkout.js");
         var paid = await new Promise(function (resolve, reject) {
           var rz = new window.Razorpay({
@@ -457,6 +481,23 @@
         });
         var v = await api({ action: "verify", orderId: r.order.id, razorpay_order_id: paid.razorpay_order_id, razorpay_payment_id: paid.razorpay_payment_id, razorpay_signature: paid.razorpay_signature }, true);
         return v.order;
+      },
+      submitUtr: async function (orderId, utr) { return (await api({ action: "utr", orderId: orderId, utr: String(utr || "").replace(/\s/g, "") }, true)).order; },
+      markUpi: async function (orderId, result) {
+        var ref = col("orders").doc(orderId), o = (await ref.get()).data();
+        var payRef = o.utr ? col("payments").doc("UPI-" + o.utr) : null;
+        if (result === "paid") {
+          await ref.update({ paymentStatus: "paid", history: fb.firestore.FieldValue.arrayUnion({ status: "upi_paid", at: Date.now() }) });
+          if (payRef) await payRef.update({ status: "upi_received", verified: true, verifiedAt: Date.now() });
+        } else if (result === "refunded") {
+          await ref.update({ paymentStatus: "refunded", history: fb.firestore.FieldValue.arrayUnion({ status: "refunded", at: Date.now() }) });
+          if (payRef) await payRef.update({ status: "refunded", refundedAt: Date.now() });
+        } else if (result === "not_received") {
+          if (payRef) await payRef.update({ status: "not_received", note: "Owner could not find this payment" });
+          await ref.update({ paymentStatus: "not_received" });
+          await E.setOrderStatus(orderId, "cancelled");
+        }
+        TK.emit("change");
       },
       myOrders: async function () { var l = all(await col("orders").where("uid", "==", TK.user.uid).get()); return l.sort(function (a, b) { return b.createdAt - a.createdAt; }); },
       orders: async function () { return all(await col("orders").orderBy("createdAt", "desc").limit(1000).get()); },

@@ -272,7 +272,8 @@
     });
   }
   var PAYCHIP = { paid: ["ok", "Paid"], cod_collected: ["ok", "Cash collected"], cod_due: ["warn", "COD due"], pending: ["bad", "Not paid"], refunded: ["plain", "Refunded"],
-    upi_pending: ["plain", "Waiting for UPI"], upi_verify: ["bad", "Check UPI payment"], not_received: ["bad", "UPI not received"] };
+    upi_pending: ["plain", "Waiting for UPI"], upi_verify: ["bad", "Check UPI payment"], not_received: ["bad", "UPI not received"],
+    refund_due: ["bad", "Refund due"], not_charged: ["plain", "Not charged"] };
   var METHOD = { upi: "UPI (Razorpay)", upi_direct: "UPI", card: "Card", cod: "Cash on delivery" };
   function orders() {
     var l = orderRows();
@@ -298,21 +299,28 @@
     var utr = '<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><span>Transaction ID (UTR)</span><b class="mono">' + esc(o.utr || "") + "</b></div>";
     if (o.paymentStatus === "upi_verify") return head + utr + '<p class="muted" style="margin:0">Open your UPI app or bank statement and look for <b>' + inr(o.totals.total) + "</b> with this transaction ID. Ship only after you find it.</p>" +
       '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-primary btn-sm" data-a="upi-paid" data-id="' + esc(o.id) + '">' + I("check", 16) + ' I received it</button><button class="btn btn-line btn-sm" data-a="upi-none" data-id="' + esc(o.id) + '">Not received, cancel order</button></div></div>';
+    if (o.paymentStatus === "refund_due") return head + utr + '<p class="muted" style="margin:0"><b>The customer cancelled this order.</b> Check your UPI app for <b>' + inr(o.totals.total) + "</b>" + (o.utr ? " with this transaction ID" : "") + ". If it arrived, send it back from your UPI app to the account it came from, then tap <b>Refund sent</b>. If it never arrived, tap <b>Money never arrived</b>.</p>" +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-primary btn-sm" data-a="upi-refund" data-id="' + esc(o.id) + '">Refund sent</button>' + (o.utr ? '<button class="btn btn-line btn-sm" data-a="upi-none" data-id="' + esc(o.id) + '">Money never arrived</button>' : "") + "</div></div>";
     if (o.paymentStatus === "paid") return head + utr + '<p class="muted" style="margin:0">Payment confirmed. If the customer cancels, send the money back from your UPI app to the account it came from, then mark it refunded here.</p>' +
       '<div><button class="btn btn-line btn-sm" data-a="upi-refund" data-id="' + esc(o.id) + '">Mark as refunded</button></div></div>';
-    return head + utr + '<p class="muted" style="margin:0">' + (o.paymentStatus === "refunded" ? "Refunded." : "Marked as not received.") + "</p></div>";
+    return head + utr + '<p class="muted" style="margin:0">' + ({ refunded: "Refunded.", not_received: "Marked as not received.", not_charged: "Cancelled before payment. Nothing to refund." }[o.paymentStatus] || "") + "</p></div>";
   }
   function orderDetail(id) {
     var o = D.orders.filter(function (x) { return x.id === id; })[0], a = o.address || {};
     var pays = D.payments.filter(function (p) { return p.orderId === id; });
+    var HIST = { edited: "Changed by customer", utr_sent: "UPI transaction ID sent", upi_paid: "UPI payment confirmed", paid: "Paid", refunded: "Refunded" };
     sheet("order", "right", "Order " + esc(o.id),
-      '<div style="display:grid;gap:18px"><div><div class="eyebrow">Deliver to</div><div style="font-weight:600;margin-top:4px">' + esc(a.name || o.customer.name) + "</div><div>" + esc(a.line || "") + "</div><div>" + esc([a.city, a.state, a.pin].filter(Boolean).join(", ")) + '</div><div class="mono">' + esc(TK.prettyPhone(a.phone || o.customer.phone || "")) + "</div>" + (o.customer.email ? "<div>" + esc(o.customer.email) + "</div>" : "") + "</div>" +
+      '<div style="display:grid;gap:18px">' +
+      (o.status === "cancelled" && o.cancelledBy === "customer" ? '<div class="panel" style="padding:12px 14px;background:var(--bad-soft);border-color:transparent"><b>Cancelled by the customer</b> on ' + dt(o.cancelledAt, true) + (o.cancelReason ? '<div class="muted">Reason: ' + esc(o.cancelReason) + "</div>" : "") + (o.method === "cod" ? '<div class="muted">Cash on delivery, so nothing to refund. The pieces are back in stock.</div>' : '<div class="muted">The pieces are back in stock.</div>') + "</div>" : "") +
+      (o.editedAt ? '<div class="muted" style="font-size:13px">The customer changed the pieces on ' + dt(o.editedAt, true) + ". Pack what's listed below.</div>" : "") +
+      '<div><button class="btn btn-line btn-sm" data-a="invoice" data-id="' + esc(o.id) + '">' + I("download", 16) + ' Invoice</button></div>' +
+      '<div><div class="eyebrow">Deliver to</div><div style="font-weight:600;margin-top:4px">' + esc(a.name || o.customer.name) + "</div><div>" + esc(a.line || "") + "</div><div>" + esc([a.city, a.state, a.pin].filter(Boolean).join(", ")) + '</div><div class="mono">' + esc(TK.prettyPhone(a.phone || o.customer.phone || "")) + "</div>" + (o.customer.email ? "<div>" + esc(o.customer.email) + "</div>" : "") + "</div>" +
       "<div>" + o.lines.map(function (l) { return '<div style="display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)"><span>' + esc(l.name) + " × " + l.qty + '</span><b class="num">' + inr(l.price * l.qty) + "</b></div>"; }).join("") +
       '<div class="sum" style="margin-top:10px"><div><span>Subtotal</span><span>' + inr(o.totals.subtotal) + "</span></div>" + (o.totals.discount ? '<div class="disc"><span>Code ' + esc(o.promoCode) + "</span><span>−" + inr(o.totals.discount) + "</span></div>" : "") +
       "<div><span>Shipping</span><span>" + (o.totals.shipping ? inr(o.totals.shipping) : "Free") + '</span></div><div class="tot"><span>Total</span><span>' + inr(o.totals.total) + "</span></div><div><span>Profit on this order</span><b>" + inr(C.orderProfit(o, D.costs)) + "</b></div></div></div>" +
       upiBox(o) +
       '<div><div class="eyebrow" style="margin-bottom:6px">Payments</div>' + (pays.length ? pays.map(function (p) { return '<div class="ocard" style="margin-bottom:8px"><div class="top"><b>' + ({ upi: "UPI", card: "Card", cod: "Cash" }[p.method] || p.method) + " · " + inr(p.amount) + "</b>" + payChip(p) + '</div><div class="muted mono" style="font-size:11.5px">' + esc(p.gatewayPayment || p.id) + " · " + dt(p.createdAt, true) + "</div>" + (p.note ? '<div class="muted" style="font-size:12.5px">' + esc(p.note) + "</div>" : "") + "</div>"; }).join("") : '<p class="muted" style="margin:0">No payment recorded yet.</p>') + "</div>" +
-      '<div><div class="eyebrow" style="margin-bottom:6px">History</div>' + (o.history || []).map(function (h) { return '<div style="display:flex;justify-content:space-between;font-size:13.5px;padding:4px 0"><span>' + esc((STATUSES.filter(function (s) { return s[0] === h.status; })[0] || [0, h.status])[1]) + '</span><span class="muted">' + dt(h.at, true) + "</span></div>"; }).join("") + "</div></div>");
+      '<div><div class="eyebrow" style="margin-bottom:6px">History</div>' + (o.history || []).map(function (h) { return '<div style="display:flex;justify-content:space-between;font-size:13.5px;padding:4px 0"><span>' + esc(HIST[h.status] || ((STATUSES.filter(function (s) { return s[0] === h.status; })[0] || [0, h.status])[1] + (h.by === "customer" ? " by customer" : ""))) + (h.total ? " · new total " + inr(h.total) : "") + '</span><span class="muted">' + dt(h.at, true) + "</span></div>"; }).join("") + "</div></div>");
   }
 
   /* ---------- payments audit ---------- */
@@ -407,7 +415,9 @@
     var s = D.settings;
     frame(head("Settings", "Shop details, delivery and cash on delivery", "") +
       '<div class="two"><div class="panel"><form class="form-grid" data-f="settings" id="sform">' +
-      '<div class="row2"><label class="field"><span>WhatsApp / phone shown in shop</span><input class="input mono" id="s-wa" name="whatsapp" value="' + esc(s.whatsapp || "") + '"></label><label class="field"><span>Contact email</span><input class="input" id="s-email" name="email" type="email" value="' + esc(s.email || "") + '"></label></div>' +
+      '<label class="field"><span>Contact email (shown in the shop and on invoices)</span><input class="input" id="s-email" name="email" type="email" value="' + esc(s.email || "") + '"></label>' +
+      '<label class="field"><span>Business address on invoices</span><textarea class="input" id="s-addr" name="bizAddress" rows="3" placeholder="Shop or home address, city, state, PIN">' + esc(s.bizAddress || "") + '</textarea><span class="hint">Printed on every invoice. Your phone number is never shown to customers.</span></label>' +
+      '<label class="field"><span>GSTIN (only if you are GST registered)</span><input class="input mono" id="s-gst" name="gstin" maxlength="15" value="' + esc(s.gstin || "") + '" placeholder="Leave empty if not registered"></label>' +
       '<div class="row2"><label class="field"><span>Shipping fee (₹)</span><input class="input num" id="s-ship" name="shipFee" type="number" min="0" value="' + (s.shipFee != null ? s.shipFee : 99) + '"></label><label class="field"><span>Free shipping from (₹)</span><input class="input num" id="s-free" name="freeShipAbove" type="number" min="0" value="' + (s.freeShipAbove != null ? s.freeShipAbove : 1499) + '"></label></div>' +
       '<div class="row2"><label class="field"><span>Your UPI ID (where customers pay)</span><input class="input mono" id="s-upi" name="upiId" value="' + esc(s.upiId || "") + '" placeholder="e.g. 9490781097@ybl"></label><label class="field"><span>Name on that UPI account</span><input class="input" id="s-upin" name="upiName" value="' + esc(s.upiName || "") + '" placeholder="As your UPI app shows it"></label></div>' +
       '<p class="hint" style="margin:-6px 0 0">Leave the UPI ID empty to hide UPI at checkout. Customers pay you directly (no fees); you confirm each payment in Orders.</p>' +
@@ -474,6 +484,13 @@
         case "sfilter": V.sFilter = t.dataset.v; render(); break;
         case "st": var inp = document.getElementById("st-" + id), n = Math.max(0, (+inp.value || 0) + +t.dataset.d); inp.value = n; await setStock(id, n); break;
         case "order": orderDetail(id); break;
+        case "invoice": (function () {
+            var o = D.orders.filter(function (x) { return x.id === id; })[0]; if (!o) return;
+            var html = C.invoiceHtml(o, D.settings), w = null;
+            try { w = window.open("", "_blank"); } catch (e) {}
+            if (w && w.document) { w.document.open(); w.document.write(html); w.document.close(); }
+            else { sheet("invoice", "full", "Invoice " + esc(o.id), '<iframe class="inv-frame" title="Invoice"></iframe>'); var f = document.querySelector("#sheet-invoice .inv-frame"); if (f) f.srcdoc = html; }
+          })(); break;
         case "upi-paid": case "upi-none": case "upi-refund":
           if (!t.dataset.sure) { t.dataset.sure = "1"; t.textContent = a === "upi-paid" ? "Tap again: I found the payment" : a === "upi-none" ? "Tap again to cancel the order" : "Tap again: refund sent"; break; }
           await TK.markUpi(id, a === "upi-paid" ? "paid" : a === "upi-none" ? "not_received" : "refunded");
@@ -560,7 +577,7 @@
         await TK.saveSettings({ announcement: d.announcement.trim() }); await TK.log("Bag message", d.announcement.trim() || "(removed)");
         toast(I("check", 18) + "<span>Bag message published.</span>"); render();
       } else if (kind === "settings") {
-        var s = { whatsapp: TK.normPhone(d.whatsapp), email: d.email.trim(), shipFee: +d.shipFee || 0, freeShipAbove: +d.freeShipAbove || 0, codMin: +d.codMin || 0, instagram: d.instagram.trim(), upiId: d.upiId.trim(), upiName: d.upiName.trim(), skin: d.skin || "aurora", font: d.font || "luxe" };
+        var s = { whatsapp: "", email: d.email.trim(), bizAddress: String(d.bizAddress || "").trim().slice(0, 300), gstin: String(d.gstin || "").trim().toUpperCase().slice(0, 15), shipFee: +d.shipFee || 0, freeShipAbove: +d.freeShipAbove || 0, codMin: +d.codMin || 0, instagram: d.instagram.trim(), upiId: d.upiId.trim(), upiName: d.upiName.trim(), skin: d.skin || "aurora", font: d.font || "luxe" };
         await TK.saveSettings(s); await TK.log("Settings saved", "Shipping " + inr(s.shipFee) + ", free from " + inr(s.freeShipAbove) + ", COD from " + inr(s.codMin));
         document.documentElement.dataset.skin = s.skin; document.documentElement.dataset.font = s.font; toast(I("check", 18) + "<span>Settings saved.</span>"); render();
       }

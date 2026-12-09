@@ -39,7 +39,8 @@ async function settings() {
 }
 
 // Price a cart using only the prices stored in Firestore.
-async function quote(cart, promoCode) {
+async function quote(cart, promoCode, reserved) {
+  reserved = reserved || {};
   if (!Array.isArray(cart) || !cart.length || cart.length > 30) throw new HttpError(400, "Your bag is empty.");
   const want = {};
   cart.forEach((c) => {
@@ -54,7 +55,8 @@ async function quote(cart, promoCode) {
     if (!s.exists || s.data().active === false) { problems.push("A piece in your bag is no longer for sale."); return; }
     const p = s.data();
     lines.push({ id: s.id, name: p.name, category: p.category, price: Number(p.price), qty: want[s.id] });
-    if ((p.stock || 0) < want[s.id]) problems.push(p.stock > 0 ? `Only ${p.stock} left of ${p.name}.` : `${p.name} just sold out.`);
+    const avail = (p.stock || 0) + (reserved[s.id] || 0);
+    if (avail < want[s.id]) problems.push(avail > 0 ? `Only ${avail} left of ${p.name}.` : `${p.name} just sold out.`);
   });
   const code = Calc.norm(promoCode);
   let promo = null;
@@ -203,6 +205,81 @@ exports.handler = async (event) => {
         tx.set(payRef, { orderId: ref.id, method: "upi", amount: o.totals.total, utr, status: "pending_verification", verified: false, createdAt: Date.now(), customer: o.customer.name });
         tx.update(ref, { paymentStatus: "upi_verify", utr, history: admin.firestore.FieldValue.arrayUnion({ status: "utr_sent", at: Date.now() }) });
         return Object.assign({ id: ref.id }, o, { paymentStatus: "upi_verify", utr });
+      });
+      return json(200, { order });
+    }
+
+    // Customer changes or cancels their own order (before it is packed).
+    if (body.action === "cancel" || body.action === "modify") {
+      const ref = db.collection("orders").doc(String(body.orderId || "").slice(0, 40));
+      const first = await ref.get();
+      if (!first.exists) throw new HttpError(404, "Order not found.");
+      const o0 = first.data();
+      if (o0.uid !== user.uid) throw new HttpError(403, "This order belongs to another account.");
+      const tookStock = (o) => o.method === "cod" || o.method === "upi_direct" || o.paymentStatus === "paid";
+
+      if (body.action === "cancel") {
+        if (!["placed", "awaiting_payment"].includes(o0.status)) throw new HttpError(400, o0.status === "cancelled" ? "This order is already cancelled." : "This order has already been packed, so it can't be cancelled here. Please contact us.");
+        const reason = String(body.reason || "").trim().slice(0, 200);
+        const order = await db.runTransaction(async (tx) => {
+          const snap = await tx.get(ref); const o = snap.data();
+          if (!["placed", "awaiting_payment"].includes(o.status)) throw new HttpError(409, "This order changed just now. Please refresh.");
+          const prodRefs = o.lines.map((l) => db.collection("products").doc(l.id));
+          const prods = tookStock(o) ? await Promise.all(prodRefs.map((r) => tx.get(r))) : [];
+          const promoRef = o.promoCode && tookStock(o) ? db.collection("promos").doc(o.promoCode) : null;
+          const promoSnap = promoRef ? await tx.get(promoRef) : null;
+          const payRef = o.utr ? db.collection("payments").doc("UPI-" + o.utr) : null;
+          const paySnap = payRef ? await tx.get(payRef) : null;
+          prods.forEach((ps, i) => { if (ps.exists) tx.update(prodRefs[i], { stock: (ps.data().stock || 0) + o.lines[i].qty }); });
+          if (promoSnap && promoSnap.exists && (promoSnap.data().used || 0) > 0) tx.update(promoRef, { used: admin.firestore.FieldValue.increment(-1) });
+          const moneyIn = o.paymentStatus === "paid" || o.paymentStatus === "upi_verify";
+          const upd = { status: "cancelled", cancelledBy: "customer", cancelledAt: Date.now(), cancelReason: reason,
+            paymentStatus: moneyIn ? "refund_due" : "not_charged",
+            history: admin.firestore.FieldValue.arrayUnion({ status: "cancelled", by: "customer", at: Date.now() }) };
+          if (paySnap && paySnap.exists) tx.update(payRef, { status: "refund_due", note: "Customer cancelled the order. Refund if the money arrived." });
+          tx.update(ref, upd);
+          return Object.assign({ id: ref.id }, o, upd, { history: (o.history || []).concat([{ status: "cancelled", by: "customer", at: Date.now() }]) });
+        });
+        return json(200, { order });
+      }
+
+      // modify: replace the pieces in an order that hasn't been paid or packed yet
+      if (o0.status !== "placed" || !["cod_due", "upi_pending"].includes(o0.paymentStatus))
+        throw new HttpError(400, o0.paymentStatus === "upi_verify" || o0.paymentStatus === "paid" ? "You've already paid for this order, so its pieces can't be changed. You can cancel it for a refund and place a new one." : "This order can't be changed any more.");
+      const reserved = {};
+      o0.lines.forEach((l) => { reserved[l.id] = (reserved[l.id] || 0) + l.qty; });
+      const q = await quote(body.cart, o0.promoCode || "", reserved);
+      if (q.problems.length) throw new HttpError(409, q.problems.join(" "));
+      if (o0.method === "cod" && !q.totals.codAllowed) throw new HttpError(400, `Cash on delivery needs an order of at least ${Calc.inr(q.totals.codMin)}. Add ${Calc.inr(q.totals.codShort)} more, or cancel this order and pay by UPI.`);
+      delete q.totals.promo;
+      const order = await db.runTransaction(async (tx) => {
+        const snap = await tx.get(ref); const o = snap.data();
+        if (o.status !== "placed" || !["cod_due", "upi_pending"].includes(o.paymentStatus)) throw new HttpError(409, "This order changed just now. Please refresh.");
+        const oldQ = {}, newQ = {};
+        o.lines.forEach((l) => { oldQ[l.id] = (oldQ[l.id] || 0) + l.qty; });
+        q.lines.forEach((l) => { newQ[l.id] = (newQ[l.id] || 0) + l.qty; });
+        const ids = Array.from(new Set(Object.keys(oldQ).concat(Object.keys(newQ))));
+        const refs = ids.map((id) => db.collection("products").doc(id));
+        const snaps = await Promise.all(refs.map((r) => tx.get(r)));
+        const oldPromo = o.promoCode || null, newPromo = q.totals.promoCode || null;
+        const promoReads = [];
+        if (oldPromo !== newPromo) {
+          if (oldPromo) promoReads.push([db.collection("promos").doc(oldPromo), -1]);
+          if (newPromo) promoReads.push([db.collection("promos").doc(newPromo), 1]);
+        }
+        const promoSnaps = await Promise.all(promoReads.map((x) => tx.get(x[0])));
+        snaps.forEach((ps, i) => {
+          const id = ids[i], delta = (newQ[id] || 0) - (oldQ[id] || 0);
+          if (!delta || !ps.exists) return;
+          const have = ps.data().stock || 0;
+          if (delta > 0 && have < delta) throw new HttpError(409, have > 0 ? `Only ${have} more of ${ps.data().name} available.` : `${ps.data().name} just sold out.`);
+          tx.update(refs[i], { stock: have - delta });
+        });
+        promoSnaps.forEach((ps, i) => { if (ps.exists) tx.update(promoReads[i][0], { used: admin.firestore.FieldValue.increment(promoReads[i][1]) }); });
+        const upd = { lines: q.lines, totals: q.totals, promoCode: newPromo, editedAt: Date.now(),
+          history: admin.firestore.FieldValue.arrayUnion({ status: "edited", by: "customer", at: Date.now(), total: q.totals.total }) };
+        tx.update(ref, upd);
+        return Object.assign({ id: ref.id }, o, upd, { history: (o.history || []).concat([{ status: "edited", by: "customer", at: Date.now(), total: q.totals.total }]) });
       });
       return json(200, { order });
     }

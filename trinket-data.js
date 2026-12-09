@@ -323,8 +323,45 @@
         var pay = d.payments.filter(function (p) { return p.orderId === orderId && p.method === "upi" && p.utr === o.utr; })[0];
         if (result === "paid") { o.paymentStatus = "paid"; if (pay) { pay.status = "upi_received"; pay.verified = true; pay.verifiedAt = Date.now(); } }
         else if (result === "refunded") { o.paymentStatus = "refunded"; if (pay) { pay.status = "refunded"; pay.refundedAt = Date.now(); } }
-        else if (result === "not_received") { if (pay) { pay.status = "not_received"; pay.note = "Owner could not find this payment"; } o.paymentStatus = "not_received"; save(); return E.setOrderStatus(orderId, "cancelled"); }
+        else if (result === "not_received") { if (pay) { pay.status = "not_received"; pay.note = "Owner could not find this payment"; } o.paymentStatus = "not_received"; save(); if (o.status !== "cancelled") return E.setOrderStatus(orderId, "cancelled"); }
         save();
+      },
+      cancelOrder: async function (orderId, reason) {
+        var d = load(), o = d.orders.filter(function (x) { return x.id === orderId; })[0];
+        if (!o || !TK.user || o.uid !== TK.user.uid) throw new Error("Order not found.");
+        if (["placed", "awaiting_payment"].indexOf(o.status) < 0) throw new Error(o.status === "cancelled" ? "This order is already cancelled." : "This order has already been packed, so it can't be cancelled here. Please contact us.");
+        if (o.method === "cod" || o.method === "upi_direct" || o.paymentStatus === "paid") {
+          o.lines.forEach(function (l) { var p = d.products.filter(function (x) { return x.id === l.id; })[0]; if (p) p.stock += l.qty; });
+          if (o.promoCode) { var pr = d.promos.filter(function (x) { return x.code === o.promoCode; })[0]; if (pr && pr.used > 0) pr.used--; }
+        }
+        var moneyIn = o.paymentStatus === "paid" || o.paymentStatus === "upi_verify";
+        d.payments.forEach(function (p) { if (p.orderId === orderId && o.utr && p.utr === o.utr) { p.status = "refund_due"; p.note = "Customer cancelled the order. Refund if the money arrived."; } });
+        o.status = "cancelled"; o.cancelledBy = "customer"; o.cancelledAt = Date.now(); o.cancelReason = String(reason || "").slice(0, 200);
+        o.paymentStatus = moneyIn ? "refund_due" : "not_charged";
+        o.history = (o.history || []).concat([{ status: "cancelled", by: "customer", at: Date.now() }]);
+        save(); return o;
+      },
+      editOrder: async function (orderId, cart) {
+        var d = load(), o = d.orders.filter(function (x) { return x.id === orderId; })[0];
+        if (!o || !TK.user || o.uid !== TK.user.uid) throw new Error("Order not found.");
+        if (o.status !== "placed" || ["cod_due", "upi_pending"].indexOf(o.paymentStatus) < 0) throw new Error(o.paymentStatus === "upi_verify" || o.paymentStatus === "paid" ? "You've already paid for this order, so its pieces can't be changed. You can cancel it for a refund and place a new one." : "This order can't be changed any more.");
+        if (!cart.length) throw new Error("Your order needs at least one piece. To remove everything, cancel the order.");
+        var q = await E.quote(cart, o.promoCode || "");
+        var oldQ = {}, newQ = {};
+        o.lines.forEach(function (l) { oldQ[l.id] = (oldQ[l.id] || 0) + l.qty; });
+        q.lines.forEach(function (l) { newQ[l.id] = (newQ[l.id] || 0) + l.qty; });
+        q.lines.forEach(function (l) {
+          var p = d.products.filter(function (x) { return x.id === l.id; })[0];
+          if (!p || p.active === false) throw new Error(l.name + " is no longer available.");
+          var avail = p.stock + (oldQ[l.id] || 0);
+          if (avail < l.qty) throw new Error(avail ? "Only " + avail + " left of " + p.name + "." : p.name + " just sold out.");
+        });
+        if (o.method === "cod" && !q.totals.codAllowed) throw new Error("Cash on delivery needs an order of at least " + C.inr(q.totals.codMin) + ". Add " + C.inr(q.totals.codShort) + " more, or cancel this order and pay by UPI.");
+        Object.keys(Object.assign({}, oldQ, newQ)).forEach(function (id) { var p = d.products.filter(function (x) { return x.id === id; })[0]; if (p) p.stock -= (newQ[id] || 0) - (oldQ[id] || 0); });
+        delete q.totals.promo;
+        o.lines = q.lines; o.totals = q.totals; o.promoCode = q.totals.promoCode; o.editedAt = Date.now();
+        o.history = (o.history || []).concat([{ status: "edited", by: "customer", at: Date.now(), total: q.totals.total }]);
+        save(); return o;
       },
       myOrders: async function () { return load().orders.filter(function (o) { return TK.user && o.uid === TK.user.uid; }); },
       orders: async function () { return load().orders.slice(); },
@@ -495,9 +532,14 @@
         } else if (result === "not_received") {
           if (payRef) await payRef.update({ status: "not_received", note: "Owner could not find this payment" });
           await ref.update({ paymentStatus: "not_received" });
-          await E.setOrderStatus(orderId, "cancelled");
+          if (o.status !== "cancelled") await E.setOrderStatus(orderId, "cancelled");
         }
         TK.emit("change");
+      },
+      cancelOrder: async function (orderId, reason) { var r = (await api({ action: "cancel", orderId: orderId, reason: reason || "" }, true)).order; TK.emit("change"); return r; },
+      editOrder: async function (orderId, cart) {
+        if (!cart.length) throw new Error("Your order needs at least one piece. To remove everything, cancel the order.");
+        var r = (await api({ action: "modify", orderId: orderId, cart: cart }, true)).order; TK.emit("change"); return r;
       },
       myOrders: async function () { var l = all(await col("orders").where("uid", "==", TK.user.uid).get()); return l.sort(function (a, b) { return b.createdAt - a.createdAt; }); },
       orders: async function () { return all(await col("orders").orderBy("createdAt", "desc").limit(1000).get()); },

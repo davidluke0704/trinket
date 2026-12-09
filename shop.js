@@ -141,7 +141,7 @@
       '<footer class="foot"><div class="wrap">' +
         '<div><a class="wordmark" href="#" data-act="home"><span class="wm">Trinket</span><span class="wb">by Sheela Daniel</span></a></div>' +
         '<div><h4>Help</h4><ul><li><a href="policies.html#shipping">Shipping</a></li><li><a href="policies.html#returns">Returns &amp; refunds</a></li><li><a href="policies.html#terms">Terms</a></li><li><a href="policies.html#privacy">Privacy</a></li></ul></div>' +
-        '<div><h4>Contact</h4><ul>' + (st.whatsapp ? '<li style="font-size:14px">' + esc(TK.prettyPhone(st.whatsapp)) + "</li>" : "") + (st.email ? '<li style="font-size:14px">' + esc(st.email) + "</li>" : "") +
+        '<div><h4>Contact</h4><ul>' + (st.email ? '<li style="font-size:14px">' + esc(st.email) + "</li>" : "") +
           '<li><a href="' + esc(ig) + '" target="_blank" rel="noopener">' + I("instagram", 15) + " Instagram</a></li></ul></div>" +
         '<div class="legal"><span>© ' + new Date().getFullYear() + " Trinket by Sheela Daniel</span></div>" +
       "</div></footer>";
@@ -321,14 +321,98 @@
           '<div class="muted" style="font-size:13px">' + new Date(o.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) + " · " +
           o.lines.map(function (l) { return esc(l.name) + (l.qty > 1 ? " ×" + l.qty : ""); }).join(", ") + "</div>" +
           '<div class="top"><span class="muted" style="font-size:13px">' + payLabel(o) + '</span><b class="num">' + inr(o.totals.total) + "</b></div>" +
-          (payNow ? '<button class="btn btn-primary btn-sm" data-act="paynow" data-id="' + esc(o.id) + '">' + I("upi", 16) + " Pay now by UPI</button>" : "") + "</div>";
+          '<div class="oacts">' + (payNow ? '<button class="btn btn-primary btn-sm" data-act="paynow" data-id="' + esc(o.id) + '">' + I("upi", 16) + " Pay now</button>" : "") +
+          '<button class="btn btn-line btn-sm" data-act="order-view" data-id="' + esc(o.id) + '">' + (canEdit(o) || canCancel(o) ? "View, change or cancel" : "View details") + "</button>" +
+          '<button class="btn btn-quiet btn-sm" data-act="invoice" data-id="' + esc(o.id) + '">Invoice</button></div></div>';
       }).join("") : '<p class="muted">No orders yet.</p>') + "</div>";
     sheet("account", "right", "Your account", body, '<button class="btn btn-line btn-block" data-act="signout">' + I("logout", 18) + " Sign out</button>");
   }
+  function openAccountQuiet() { if (sheets.account) openAccount(); }
   function payLabel(o) {
     var m = { card: "Card", upi: "UPI", upi_direct: "UPI", cod: "Cash on delivery" }[o.method] || o.method;
-    var s = { paid: "paid", pending: "not paid", cod_due: "pay on delivery", cod_collected: "paid", upi_pending: "waiting for your payment", upi_verify: "payment being checked", refunded: "refunded", not_received: "payment not received" }[o.paymentStatus] || o.paymentStatus;
+    var s = { paid: "paid", pending: "not paid", cod_due: "pay on delivery", cod_collected: "paid", upi_pending: "waiting for your payment", upi_verify: "payment being checked", refunded: "refunded", not_received: "payment not received", refund_due: "refund on its way", not_charged: "nothing charged" }[o.paymentStatus] || o.paymentStatus;
     return m + " · " + s;
+  }
+
+  function canCancel(o) { return o.status === "placed" || o.status === "awaiting_payment"; }
+  function canEdit(o) { return o.status === "placed" && (o.paymentStatus === "cod_due" || o.paymentStatus === "upi_pending"); }
+  function day(t) { return new Date(t).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }); }
+  function openInvoice(o) {
+    var html = C.invoiceHtml(o, S.settings);
+    var w = null; try { w = window.open("", "_blank"); } catch (e) {}
+    if (w && w.document) { w.document.open(); w.document.write(html); w.document.close(); return; }
+    sheet("invoice", "full", "Invoice " + esc(o.id), '<iframe class="inv-frame" title="Invoice"></iframe>');
+    var f = document.querySelector("#sheet-invoice .inv-frame"); if (f) f.srcdoc = html;
+  }
+  function orderView(o, mode) {
+    myOrderCache[o.id] = o;
+    var a = o.address || {}, t = o.totals;
+    var tone = o.status === "delivered" ? "ok" : o.status === "cancelled" ? "bad" : "gold";
+    var payNow = o.method === "upi_direct" && o.paymentStatus === "upi_pending" && o.status !== "cancelled";
+    var body = '<div class="odetail"><div class="top"><span class="muted">Placed ' + day(o.createdAt) + (o.editedAt ? " · changed " + day(o.editedAt) : "") + '</span><span class="chip ' + tone + '">' + (statusText[o.status] || o.status) + "</span></div>" +
+      '<div class="olines">' + o.lines.map(function (l) {
+        return '<div class="line" style="grid-template-columns:52px 1fr auto"><img src="' + img(prod(l.id) || {}) + '" alt="" style="width:52px;height:64px"><div><div class="ln" style="font-size:15px">' + esc(l.name) + '</div><div class="muted" style="font-size:12.5px">' + inr(l.price) + " × " + l.qty + '</div></div><b class="num">' + inr(l.price * l.qty) + "</b></div>";
+      }).join("") + "</div>" + sumHtml(t) +
+      '<div class="obox"><div class="eyebrow">Payment</div><div>' + payLabel(o) + (o.utr ? ' · <span class="mono">UTR ' + esc(o.utr) + "</span>" : "") + "</div>" +
+        (o.paymentStatus === "refund_due" ? '<p class="hint" style="margin:6px 0 0">We\'ll send your money back to the UPI account it came from, usually within 2–3 working days.</p>' : "") + "</div>" +
+      '<div class="obox"><div class="eyebrow">Delivering to</div><div><b>' + esc(a.name) + "</b></div><div>" + esc(a.line) + "</div><div>" + esc([a.city, a.state, a.pin].filter(Boolean).join(", ")) + '</div><div class="mono">' + esc(TK.prettyPhone(a.phone || "")) + "</div></div>";
+    if (mode === "cancel") {
+      var paidIn = o.paymentStatus === "paid" || o.paymentStatus === "upi_verify";
+      body += '<form class="obox ocancel" data-form="cancel-order"><input type="hidden" name="order" value="' + esc(o.id) + '"><div class="eyebrow">Cancel this order?</div>' +
+        '<p style="margin:0">' + (paidIn ? "You've paid " + inr(t.total) + ". After you cancel, we'll refund it to the UPI account it came from." : "Nothing has been charged, so there's nothing to refund.") + "</p>" +
+        '<label class="field"><span>Reason (optional)</span><select class="input" name="reason"><option value="">Choose a reason</option><option>Ordered by mistake</option><option>Want to change the pieces</option><option>Found it cheaper elsewhere</option><option>Delivery takes too long</option><option>Other</option></select></label>' +
+        '<div class="err"></div><div class="oacts"><button class="btn btn-danger">Yes, cancel order</button><button type="button" class="btn btn-line" data-act="order-view" data-id="' + esc(o.id) + '">Keep my order</button></div></form>';
+    } else {
+      body += '<div class="oacts">' + (payNow ? '<button class="btn btn-primary" data-act="paynow" data-id="' + esc(o.id) + '">' + I("upi", 18) + " Pay " + inr(t.total) + " now</button>" : "") +
+        (canEdit(o) ? '<button class="btn btn-line" data-act="order-edit" data-id="' + esc(o.id) + '">' + I("plus", 16) + " Add or remove pieces</button>" : "") +
+        (canCancel(o) ? '<button class="btn btn-line" data-act="order-cancel" data-id="' + esc(o.id) + '">Cancel order</button>' : "") +
+        '<button class="btn btn-quiet" data-act="invoice" data-id="' + esc(o.id) + '">Invoice</button></div>' +
+        (!canEdit(o) && canCancel(o) && o.paymentStatus !== "pending" ? '<p class="hint" style="margin:0">You\'ve already paid, so the pieces can\'t be changed. You can cancel for a refund and place a new order.</p>' : "") +
+        (!canCancel(o) && o.status !== "cancelled" ? '<p class="hint" style="margin:0">This order is already ' + (statusText[o.status] || o.status).toLowerCase() + ", so it can't be changed or cancelled here.</p>" : "");
+    }
+    sheet("order", "right", "Order " + esc(o.id), body + "</div>");
+  }
+
+  // ----- change the pieces in an unpaid order -----
+  var edit = null;
+  function openEdit(o) {
+    var held = {};
+    o.lines.forEach(function (l) { held[l.id] = (held[l.id] || 0) + l.qty; });
+    edit = { order: o, held: held, cart: o.lines.map(function (l) { return { id: l.id, qty: l.qty }; }), q: "" };
+    drawEdit();
+  }
+  function maxFor(id) { var p = prod(id); return (p ? Math.max(0, p.stock || 0) : 0) + (edit.held[id] || 0); }
+  async function drawEdit() {
+    var o = edit.order, inCart = {};
+    edit.cart.forEach(function (c) { inCart[c.id] = c.qty; });
+    var t = null, errMsg = "";
+    if (edit.cart.length) { try { t = (await TK.quote(edit.cart, o.promoCode || "")).totals; } catch (e) { errMsg = e.message; } }
+    var rows = edit.cart.map(function (c) {
+      var p = prod(c.id) || (o.lines.filter(function (l) { return l.id === c.id; })[0]) || { name: "Piece", price: 0 };
+      return '<div class="line"><img src="' + img(prod(c.id) || {}) + '" alt=""><div><div class="ln">' + esc(p.name) + '</div><div class="muted" style="font-size:13px">' + inr(p.price) + "</div>" +
+        '<div class="qty"><button data-act="eq" data-id="' + esc(c.id) + '" data-d="-1" aria-label="One less">' + I("minus", 14) + "</button><output>" + c.qty + '</output><button data-act="eq" data-id="' + esc(c.id) + '" data-d="1" aria-label="One more"' + (c.qty >= maxFor(c.id) ? " disabled" : "") + ">" + I("plus", 14) + "</button></div></div>" +
+        '<div style="display:grid;justify-items:end;gap:8px"><b class="num">' + inr(p.price * c.qty) + '</b><button class="btn btn-quiet btn-sm" data-act="eq-rm" data-id="' + esc(c.id) + '">Remove</button></div></div>';
+    }).join("");
+    var q = edit.q.toLowerCase();
+    var more = S.products.filter(function (p) { return p.active !== false && !inCart[p.id] && maxFor(p.id) > 0 && (!q || (p.name + " " + p.category).toLowerCase().indexOf(q) >= 0); }).slice(0, 24);
+    var warn = "";
+    if (!edit.cart.length) warn = "Your order needs at least one piece. To remove everything, cancel the order instead.";
+    else if (t && o.method === "cod" && !t.codAllowed) warn = "Cash on delivery needs at least " + inr(t.codMin) + ". Add " + inr(t.codShort) + " more.";
+    var body = '<p class="muted" style="margin-top:0">Change quantities, remove pieces or add new ones. Your total updates as you go.</p>' +
+      '<div class="lines">' + (rows || '<p class="muted">No pieces left.</p>') + "</div>" +
+      (t ? sumHtml(t) + (t.total !== o.totals.total ? '<p class="hint" style="margin:6px 0 0">Was ' + inr(o.totals.total) + ". " + (o.method === "upi_direct" ? "You'll pay the new total by UPI." : "You'll pay the new total on delivery.") + "</p>" : "") : "") +
+      (errMsg ? '<p class="err">' + esc(errMsg) + "</p>" : "") +
+      '<h3 style="font-size:18px;margin:22px 0 8px">Add more pieces</h3><input class="input" id="edit-q" type="search" placeholder="Search pieces" value="' + esc(edit.q) + '" autocomplete="off">' +
+      '<div class="addlist">' + (more.length ? more.map(function (p) {
+        return '<div class="line" style="grid-template-columns:52px 1fr auto"><img src="' + img(p) + '" alt="" style="width:52px;height:64px"><div><div class="ln" style="font-size:15px">' + esc(p.name) + '</div><div class="muted" style="font-size:12.5px">' + inr(p.price) + "</div></div>" +
+          '<button class="btn btn-line btn-sm" data-act="eq-add" data-id="' + esc(p.id) + '">' + I("plus", 14) + " Add</button></div>";
+      }).join("") : '<p class="muted">No other pieces in stock' + (q ? " match" : "") + ".</p>") + "</div>";
+    var foot = '<div class="err" id="edit-err">' + esc(warn) + '</div><button class="btn btn-primary btn-block" data-act="edit-save"' + (warn || !t ? " disabled" : "") + ">Save changes" + (t ? " · " + inr(t.total) : "") + '</button><button class="btn btn-quiet btn-block" data-act="order-view" data-id="' + esc(o.id) + '">Back without saving</button>';
+    var keepScroll = sheets.order ? sheets.order.el.querySelector(".sheet-bd") : null, y = keepScroll ? keepScroll.scrollTop : 0;
+    sheet("order", "right", "Change order " + esc(o.id), body, foot);
+    var nb = sheets.order && sheets.order.el.querySelector(".sheet-bd"); if (nb) nb.scrollTop = y;
+    var qi = document.getElementById("edit-q");
+    if (qi) qi.addEventListener("input", function (e) { edit.q = e.target.value; clearTimeout(qi._t); qi._t = setTimeout(function () { drawEdit().then(function () { var n = document.getElementById("edit-q"); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }); }, 250); });
   }
   function openWishlist() {
     var l = wish.map(prod).filter(Boolean);
@@ -400,14 +484,14 @@
       '<div class="upi-amt"><span class="muted">Order <b class="mono">' + esc(o.id) + '</b> is reserved for you. Pay</span><b class="num">' + inr(o.totals.total) + "</b></div>" +
       '<div class="upi-grid"><div class="upi-qr-box"><div id="upi-qr" aria-label="UPI QR code"></div><span class="hint">Scan with Google Pay, PhonePe or Paytm</span></div>' +
       '<div class="upi-steps">' + upiAppButtons(o) +
-      '<div class="upi-id"><span class="hint">Or pay to this UPI ID</span><div><b class="mono" id="upi-id-text">' + esc(to.upiId) + '</b><button type="button" class="btn btn-quiet btn-sm" data-act="copy-upi" data-v="' + esc(to.upiId) + '">' + I("copy", 15) + " Copy</button></div><span class=\"hint\">Name shown: " + esc(to.name || "Trinket") + "</span></div>" +
+      '<div class="upi-id" id="upi-id-box" hidden><span class="hint">Pay to this UPI ID</span><div><b class="mono" id="upi-id-text">' + esc(to.upiId) + '</b><button type="button" class="btn btn-quiet btn-sm" data-act="copy-upi" data-v="' + esc(to.upiId) + '">' + I("copy", 15) + " Copy</button></div><span class=\"hint\">Name shown: " + esc(to.name || "Trinket") + "</span></div>" +
       '<ol class="upi-how"><li>Pay exactly <b>' + inr(o.totals.total) + "</b>.</li><li>Open the payment in your UPI app and find the <b>UPI transaction ID / UTR</b> (12 digits).</li><li>Type it below so we can match your payment.</li></ol>" +
       '<form class="form-grid" data-form="utr"><input type="hidden" name="order" value="' + esc(o.id) + '"><label class="field"><span>UPI transaction ID (UTR)</span><input class="input mono" id="utr-in" name="utr" inputmode="numeric" maxlength="14" placeholder="12-digit number" autocomplete="off" required></label>' +
       '<div class="err" id="utr-err"></div><button class="btn btn-primary btn-block">' + I("check", 18) + " I've paid</button><button type=\"button\" class=\"btn btn-quiet btn-sm\" data-act=\"pay-later\">I'll pay later from my account</button></form></div></div></div>");
     loadQr().then(function () {
       var box = document.getElementById("upi-qr"); if (!box) return;
       box.innerHTML = ""; new window.QRCode(box, { text: upiLink(o), width: 220, height: 220, correctLevel: window.QRCode.CorrectLevel.M });
-    }).catch(function () { var box = document.getElementById("upi-qr"); if (box) box.innerHTML = '<p class="hint">QR code couldn\'t load. Use the UPI ID instead.</p>'; });
+    }).catch(function () { var box = document.getElementById("upi-qr"); if (box) box.innerHTML = '<p class="hint">QR code couldn\'t load. Use the UPI ID instead.</p>'; var ib = document.getElementById("upi-id-box"); if (ib) ib.hidden = false; });
   }
   var myOrderCache = {};
 
@@ -483,7 +567,22 @@
       case "done-shop": closeSheet("checkout"); break;
       case "done-orders": closeSheet("checkout"); openAccount(); break;
       case "pay-later": closeSheet("checkout"); openAccount(); toast(I("info", 18) + "<span>Your order is saved. Tap <b>Pay now by UPI</b> in your orders when you're ready.</span>", "", 5000); break;
-      case "paynow": if (myOrderCache[id]) { closeSheet("account"); openUpiPay(myOrderCache[id]); } break;
+      case "order-view": if (myOrderCache[id]) orderView(myOrderCache[id]); break;
+      case "order-cancel": if (myOrderCache[id]) orderView(myOrderCache[id], "cancel"); break;
+      case "order-edit": if (myOrderCache[id]) openEdit(myOrderCache[id]); break;
+      case "invoice": if (myOrderCache[id]) openInvoice(myOrderCache[id]); break;
+      case "eq": var ec = edit.cart.filter(function (x) { return x.id === id; })[0]; if (ec) { ec.qty = Math.min(maxFor(id), ec.qty + +t.dataset.d); if (ec.qty < 1) edit.cart = edit.cart.filter(function (x) { return x.id !== id; }); } drawEdit(); break;
+      case "eq-rm": edit.cart = edit.cart.filter(function (x) { return x.id !== id; }); drawEdit(); break;
+      case "eq-add": if (maxFor(id) > 0) edit.cart.push({ id: id, qty: 1 }); drawEdit(); break;
+      case "edit-save": t.disabled = true; t.textContent = "Saving…";
+        try {
+          var eo = await TK.editOrder(edit.order.id, edit.cart);
+          myOrderCache[eo.id] = eo; await refresh(); edit = null;
+          toast(I("check", 18) + "<span>Order " + esc(eo.id) + " updated. New total " + inr(eo.totals.total) + ".</span>", "", 5000);
+          if (eo.method === "upi_direct" && eo.paymentStatus === "upi_pending") { closeSheet("order"); closeSheet("account"); openUpiPay(eo); } else { orderView(eo); openAccountQuiet(); }
+        } catch (x) { var ee = document.getElementById("edit-err"); if (ee) ee.textContent = x.message; t.disabled = false; t.textContent = "Save changes"; }
+        break;
+      case "paynow": if (myOrderCache[id]) { closeSheet("order"); closeSheet("account"); openUpiPay(myOrderCache[id]); } break;
       case "save-qr": (function () {
           var box = document.getElementById("upi-qr"); if (!box) return;
           var cv = box.querySelector("canvas"), img = box.querySelector("img");
@@ -526,6 +625,11 @@
       }
       else if (kind === "otp") { await otpSession.confirm(d.code); authDone(); }
       else if (kind === "utr") { var od = await TK.submitUtr(d.order, d.utr); orderDone(Object.assign({ id: d.order, method: "upi_direct", totals: od && od.totals ? od.totals : { total: 0 } }, od || {})); }
+      else if (kind === "cancel-order") {
+        var co = await TK.cancelOrder(d.order, d.reason);
+        myOrderCache[co.id] = co; await refresh(); orderView(co); openAccountQuiet();
+        toast(I("check", 18) + "<span>Order " + esc(co.id) + " is cancelled." + (co.paymentStatus === "refund_due" ? " Your refund is on its way." : "") + "</span>", "", 5000);
+      }
       else if (kind === "name") { await TK.updateProfile({ name: d.name }); openAccount(); }
       else if (kind === "checkout") {
         if (!/^\d{6}$/.test(d.pin)) return fail("PIN code should be 6 digits.");

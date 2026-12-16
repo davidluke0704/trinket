@@ -29,6 +29,51 @@
     if (!artCache[p.id]) artCache[p.id] = A.art(Object.assign({ kind: p.category }, p.art || {}));
     return artCache[p.id];
   }
+  // ----- festive sale -----
+  function liveAutos() {
+    var now = Date.now();
+    return (S.promos || []).filter(function (o) { return o.auto && o.active !== false && (!o.starts || now >= o.starts) && (!o.ends || now <= o.ends); });
+  }
+  function offerText(o) {
+    var v = o.type === "flat" ? inr(+o.value) + " off" : (+o.value) + "% off";
+    return v + (o.minOrder ? " on orders of " + inr(o.minOrder) + "+" : " on everything") + (o.categories && o.categories.length ? " (" + o.categories.join(", ") + ")" : "");
+  }
+  function saleBanner() {
+    var l = liveAutos(); if (!l.length) return "";
+    l.sort(function (a, b) { return (a.minOrder || 0) - (b.minOrder || 0); });
+    var title = l.map(function (o) { return o.note; }).filter(Boolean)[0] || "Festive Sale";
+    var ends = Math.max.apply(null, l.map(function (o) { return o.ends || 0; }));
+    var st = S.settings || {};
+    var ship = st.freeShipAbove > 0 ? "Free shipping from " + inr(st.freeShipAbove) : "Free shipping on every order";
+    return '<section class="sale"><div class="wrap"><div class="sale-in"><div class="sale-spark" aria-hidden="true">' + I("sparkle", 22) + "</div>" +
+      '<div class="sale-copy"><div class="sale-t">' + esc(title) + '</div><div class="sale-tiers">' + l.map(function (o) { return "<span>" + esc(offerText(o)) + "</span>"; }).join("") + "<span>" + ship + "</span></div>" +
+      '<div class="sale-note">Applied automatically in your bag. No code needed.' + (ends ? ' <b class="sale-cd" data-ends="' + ends + '"></b>' : "") + "</div></div>" +
+      '<button class="btn btn-primary btn-sm" data-act="shopnow">Shop the sale ' + I("right", 16) + "</button></div></div></section>";
+  }
+  function tickCountdown() {
+    document.querySelectorAll(".sale-cd").forEach(function (el) {
+      var ms = +el.dataset.ends - Date.now();
+      if (ms <= 0) { el.textContent = "Ends today"; return; }
+      var d = Math.floor(ms / 864e5), h = Math.floor(ms % 864e5 / 36e5), m = Math.floor(ms % 36e5 / 6e4);
+      el.textContent = "Ends in " + (d ? d + "d " : "") + h + "h " + (d ? "" : m + "m");
+    });
+  }
+  setInterval(tickCountdown, 30000);
+  // Next bigger offer the shopper can reach by adding a little more.
+  function nextOffer(t) {
+    var goods = t.subtotal, best = null;
+    liveAutos().forEach(function (o) {
+      if (!o.minOrder || o.minOrder <= goods || (o.categories && o.categories.length)) return;
+      var off = o.type === "flat" ? +o.value : Math.round(o.minOrder * (+o.value) / 100);
+      if (o.maxDiscount) off = Math.min(off, +o.maxDiscount);
+      if (off <= (t.discount || 0)) return;
+      if (!best || o.minOrder < best.minOrder) best = o;
+    });
+    return best ? { short: best.minOrder - goods, text: offerText(best).replace(/ on orders of .*$/, "") } : null;
+  }
+  // ----- sharing -----
+  function shopUrl(id) { return location.origin + "/" + (id ? "?p=" + encodeURIComponent(id) : ""); }
+  function shareText(p) { var o = offerFor(p); return p.name + " · " + inr(o ? o.price : p.price) + (o ? " (" + o.pct + "% off)" : "") + " · Trinket by Sheela Daniel"; }
   function payWays() {
     var st = S.settings || {}, w = [], cod = st.codMin != null ? +st.codMin : 1000;
     if (TK.cfg.onlinePayments) w.push("Card");
@@ -121,6 +166,7 @@
           '<button class="iconbtn" data-act="account" aria-label="Account">' + I("user") + "</button>" +
           '<button class="iconbtn" data-act="bag" aria-label="Bag">' + I("bag") + '<span class="dot-count" id="bag-ct" hidden></span></button>' +
         "</div></div></header>" +
+      saleBanner() +
       '<section class="hero"><div class="wrap"><div class="hero-copy">' +
         '<div class="eyebrow">Earrings · Rings · Necklaces · Bracelets</div>' +
         "<h1>Little treasures, made to be <em>loved</em>.</h1>" +
@@ -223,6 +269,7 @@
         (offerFor(p) ? '<div class="nudge">' + I("sparkle", 18) + "<span><b>" + esc(offerFor(p).label) + "</b>. The offer is applied automatically in your bag.</span></div>" : "") +
         '<dl class="specs"><div><dt>Material</dt><dd>' + esc(p.material || "—") + "</dd></div><div><dt>Category</dt><dd>" + cat.label + "</dd></div><div><dt>Piece code</dt><dd class=\"mono\">" + esc(p.id) +
         "</dd></div><div><dt>Payment</dt><dd>" + payWays() + "</dd></div></dl>" +
+        '<div class="share"><span class="muted">Share this piece</span><a class="btn btn-line btn-sm" target="_blank" rel="noopener" href="https://wa.me/?text=' + encodeURIComponent(shareText(p) + "\n" + shopUrl(p.id)) + '">' + I("whatsapp", 16) + ' WhatsApp</a><button class="btn btn-line btn-sm" data-act="share" data-id="' + esc(p.id) + '">' + I("copy", 16) + " Copy link</button></div>" +
       "</div></div>");
     el.dataset.qty = qty;
   }
@@ -265,8 +312,9 @@
         '<div class="qty"><button data-act="bq" data-id="' + l.id + '" data-d="-1" aria-label="Less">' + I("minus", 14) + "</button><output>" + l.qty + '</output><button data-act="bq" data-id="' + l.id + '" data-d="1" aria-label="More"' + (l.qty >= max ? " disabled" : "") + ">" + I("plus", 14) + "</button></div></div>" +
         '<div style="display:grid;justify-items:end;gap:8px"><b class="num">' + inr(l.price * l.qty) + '</b><button class="btn-quiet btn btn-sm" data-act="bq-rm" data-id="' + l.id + '">Remove</button></div></div>';
     }).join("") + promoHtml(t) +
+      (function () { var n = nextOffer(t); return n ? '<div class="nudge sale-nudge" style="margin-top:14px">' + I("sparkle", 18) + "<span>Add <b>" + inr(n.short) + "</b> more to get <b>" + esc(n.text) + "</b> on your whole order.</span></div>" : ""; })() +
       (t.freeShipShort ? '<div class="nudge" style="margin-top:14px">' + I("truck", 18) + "<span>Add " + inr(t.freeShipShort) + " more for free shipping.</span></div>" : "") +
-      (!t.codAllowed ? '<div class="nudge" style="margin-top:8px">' + I("cash", 18) + "<span>Cash on delivery unlocks at " + inr(t.codMin) + ". Card and UPI work for any amount.</span></div>" : "");
+      (!t.codAllowed ? '<div class="nudge" style="margin-top:8px">' + I("cash", 18) + "<span>Cash on delivery unlocks at " + inr(t.codMin) + ". " + (TK.cfg.onlinePayments ? "Card and UPI work" : "UPI works") + " for any amount.</span></div>" : "");
     sheet("bag", "right", "Your bag", body, sumHtml(t) + '<button class="btn btn-primary btn-block" data-act="checkout">' + I("lock", 18) + " Checkout securely</button>");
   }
   function addToBag(id, qty) {
@@ -572,6 +620,11 @@
       case "done-shop": closeSheet("checkout"); break;
       case "done-orders": closeSheet("checkout"); openAccount(); break;
       case "pay-later": closeSheet("checkout"); openAccount(); toast(I("info", 18) + "<span>Your order is saved. Tap <b>Pay now by UPI</b> in your orders when you're ready.</span>", "", 5000); break;
+      case "share": (function () {
+          var sp = prod(id); if (!sp) return; var url = shopUrl(id);
+          if (navigator.share) { navigator.share({ title: sp.name, text: shareText(sp), url: url }).catch(function () {}); return; }
+          (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(function () { toast(I("check", 18) + "<span>Link copied. Paste it in WhatsApp or Instagram.</span>"); }, function () { window.prompt("Copy this link", url); });
+        })(); break;
       case "order-view": if (myOrderCache[id]) orderView(myOrderCache[id]); break;
       case "order-cancel": if (myOrderCache[id]) orderView(myOrderCache[id], "cancel"); break;
       case "order-edit": if (myOrderCache[id]) openEdit(myOrderCache[id]); break;
@@ -657,7 +710,12 @@
     S.products = r[0]; S.settings = r[1]; S.promos = r[2];
     document.documentElement.dataset.skin = S.settings.skin || "aurora";
     document.documentElement.dataset.font = S.settings.font || "luxe";
-    var y = window.scrollY; shell(); window.scrollTo(0, y);
+    var y = window.scrollY; shell(); window.scrollTo(0, y); tickCountdown();
+    if (!refresh.done) {
+      refresh.done = true;
+      var want = new URLSearchParams(location.search).get("p");
+      if (want && prod(want)) openProduct(want, 0, 1);
+    }
   }
   window.TRINKET_SHOP_REFRESH = refresh;
   TK.on("external", function () { if (!Object.keys(sheets).length) refresh(); });

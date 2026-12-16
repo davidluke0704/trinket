@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /owner
+Disallow: /admin.html
+
+Sitemap: https://trinketbysheeladaniel.netlify.app/sitemap.xml

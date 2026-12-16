@@ -1,7 +1,7 @@
 # All website files sit at the top of the repository; the build copies them
 # into "dist" (pages at the top, everything else in dist/assets).
 [build]
-  command = "mkdir -p dist/assets && cp index.html admin.html policies.html _redirects dist/ && cp *.js *.css *.jpg *.svg dist/assets/"
+  command = "mkdir -p dist/assets && cp index.html admin.html policies.html _redirects dist/ && (cp robots.txt sitemap.xml dist/ 2>/dev/null || true) && cp *.js *.css *.jpg *.svg dist/assets/"
   publish = "dist"
   functions = "netlify/functions"
 

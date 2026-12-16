@@ -112,13 +112,14 @@
   var FEST_NOTE = "Christmas · New Year · Sankranti Sale";
   function festLive() {
     var now = Date.now();
-    return D.promos.filter(function (p) { return p.auto && p.active !== false && (!p.ends || p.ends > now) && (!p.starts || p.starts <= now); });
+    return C.withBuiltin(D.promos.filter(function (p) { return p.auto; }), D.settings, now).filter(function (p) { return p.active !== false && (!p.ends || p.ends > now) && (!p.starts || p.starts <= now); });
   }
   function festivePanel() {
     var live = festLive();
     if (live.length) return '<div class="panel fest on"><div><h2 style="margin:0">' + I("sparkle", 18) + ' Sale is live</h2><p class="muted" style="margin:4px 0 0">' +
       live.map(function (p) { return "<b>" + esc(p.code) + "</b> " + esc(promoDesc(p)); }).join(" · ") + (live[0].ends ? " · ends " + dt(live[0].ends) : "") +
-      '. Customers see the sale banner and get the discount automatically.</p></div><button class="btn btn-line btn-sm" data-a="fest-stop">End sale now</button></div>';
+      '. Customers see the sale banner and get the discount automatically.' + (D.settings.freeShipAbove !== 499 ? ' <b>Tip:</b> tap <b>Use sale shipping</b> for ₹60 shipping, free from ₹499.' : "") + '</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">' +
+      (D.settings.freeShipAbove !== 499 ? '<button class="btn btn-primary btn-sm" data-a="fest-start">Use sale shipping</button>' : "") + '<button class="btn btn-line btn-sm" data-a="fest-stop">End sale now</button></div></div>';
     return '<div class="panel fest"><div><h2 style="margin:0">' + I("sparkle", 18) + ' Christmas, New Year &amp; Sankranti sale</h2><p class="muted" style="margin:4px 0 0">One tap starts it until 15 January: <b>10% off on ₹499+</b>, <b>15% off on ₹999+</b> (up to ₹250), shipping ₹60 and <b>free from ₹499</b>. Shows the sale banner on the shop.</p></div>' +
       '<button class="btn btn-primary" data-a="fest-start">' + I("sparkle", 18) + " Start festive sale</button></div>";
   }
@@ -516,7 +517,7 @@
             var base = { type: "percent", categories: [], starts: null, ends: FEST_END, maxUses: 0, note: FEST_NOTE, auto: true, public: true, active: true };
             await TK.savePromo(Object.assign({ code: "FESTIVE10", value: 10, maxDiscount: 0, minOrder: 499 }, base));
             await TK.savePromo(Object.assign({ code: "FESTIVE15", value: 15, maxDiscount: 250, minOrder: 999 }, base));
-            await TK.saveSettings({ shipFee: 60, freeShipAbove: 499, whatsapp: "", instagram: D.settings.instagram || "trinket116" });
+            await TK.saveSettings({ shipFee: 60, freeShipAbove: 499, whatsapp: "", instagram: D.settings.instagram || "trinket116", festiveOff: false });
             await TK.log("Started festive sale", "FESTIVE10 + FESTIVE15 until 15 Jan, free shipping from ₹499");
             toast(I("check", 18) + "<span>The festive sale is live on your shop.</span>", 5000); render();
           } catch (e) { toast(I("alert", 18) + "<span>" + esc(e.message) + "</span>", 6000); t.disabled = false; t.textContent = "Start festive sale"; }
@@ -524,7 +525,7 @@
         case "fest-stop":
           if (!t.dataset.sure) { t.dataset.sure = "1"; t.textContent = "Tap again to end the sale"; setTimeout(function () { if (document.body.contains(t)) { delete t.dataset.sure; t.textContent = "End sale now"; } }, 4000); break; }
           t.disabled = true;
-          try { var lv = festLive(); for (var k = 0; k < lv.length; k++) await TK.savePromo(Object.assign({}, lv[k], { active: false })); await TK.log("Ended sale", lv.map(function (p) { return p.code; }).join(", ")); toast(I("check", 18) + "<span>Sale ended.</span>"); render(); }
+          try { var lv = festLive(); for (var k = 0; k < lv.length; k++) if (!lv[k].builtin) await TK.savePromo(Object.assign({}, lv[k], { active: false })); await TK.saveSettings({ festiveOff: true }); await TK.log("Ended sale", lv.map(function (p) { return p.code; }).join(", ")); toast(I("check", 18) + "<span>Sale ended.</span>"); render(); }
           catch (e) { toast(I("alert", 18) + "<span>" + esc(e.message) + "</span>", 6000); t.disabled = false; }
           break;
         case "sharpen": t.disabled = true;

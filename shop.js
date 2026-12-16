@@ -707,7 +707,7 @@
 
   async function refresh() {
     var r = await Promise.all([TK.products(), TK.settings(), TK.publicPromos().catch(function () { return []; })]);
-    S.products = r[0]; S.settings = r[1]; S.promos = r[2];
+    S.products = r[0]; S.settings = r[1]; S.promos = C.withBuiltin(r[2], S.settings);
     document.documentElement.dataset.skin = S.settings.skin || "aurora";
     document.documentElement.dataset.font = S.settings.font || "luxe";
     var y = window.scrollY; shell(); window.scrollTo(0, y); tickCountdown();

@@ -176,7 +176,7 @@ exports.handler = async (event) => {
             if (have < q.lines[i].qty) throw new HttpError(409, `${q.lines[i].name} just sold out.`);
             tx.update(refs[i], { stock: have - q.lines[i].qty });
           });
-          if (order.promoCode) tx.update(db.collection("promos").doc(order.promoCode), { used: admin.firestore.FieldValue.increment(1) });
+          if (order.promoCode && !Calc.FESTIVE_CODES.includes(order.promoCode)) tx.update(db.collection("promos").doc(order.promoCode), { used: admin.firestore.FieldValue.increment(1) });
           tx.set(db.collection("orders").doc(id), order);
         });
         return json(200, { order: Object.assign({ id }, order) });

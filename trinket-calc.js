@@ -38,7 +38,25 @@
 
   // lines: [{id, price, qty, category}], settings: store settings,
   // autos: offers that apply by themselves (no code). The bigger saving wins; they never stack.
+  // Built-in festive sale: on by itself from 16 Dec 2026 to 15 Jan 2027 (owner can switch it off in the studio).
+  var FEST_START = Date.parse("2026-12-16T00:00:00+05:30"), FEST_END = Date.parse("2027-01-15T23:59:59+05:30");
+  var FEST_NOTE = "Christmas · New Year · Sankranti Sale";
+  var FESTIVE = [
+    { code: "FESTIVE10", type: "percent", value: 10, maxDiscount: 0, minOrder: 499 },
+    { code: "FESTIVE15", type: "percent", value: 15, maxDiscount: 250, minOrder: 999 }
+  ];
+  function withBuiltin(list, settings, now) {
+    list = (list || []).slice(); now = now || Date.now();
+    if ((settings && settings.festiveOff) || now < FEST_START || now > FEST_END) return list;
+    FESTIVE.forEach(function (f) {
+      if (list.some(function (p) { return (p.code || p.id) === f.code; })) return;
+      list.push({ code: f.code, type: f.type, value: f.value, maxDiscount: f.maxDiscount, minOrder: f.minOrder, categories: [], starts: FEST_START, ends: FEST_END,
+        maxUses: 0, note: FEST_NOTE, auto: true, public: true, active: true, builtin: true });
+    });
+    return list;
+  }
   function totals(lines, promo, settings, now, autos) {
+    autos = withBuiltin(autos, settings, now);
     var s = Object.assign({}, DEFAULTS, settings || {});
     var subtotal = lines.reduce(function (a, l) { return a + l.price * l.qty; }, 0);
     var items = lines.reduce(function (a, l) { return a + l.qty; }, 0);
@@ -152,5 +170,5 @@
       "</div></body></html>";
   }
 
-  return { inr: inr, norm: norm, evalPromo: evalPromo, totals: totals, orderProfit: orderProfit, words: words, invoiceHtml: invoiceHtml, DEFAULTS: DEFAULTS };
+  return { inr: inr, norm: norm, evalPromo: evalPromo, totals: totals, withBuiltin: withBuiltin, FESTIVE_CODES: FESTIVE.map(function (f) { return f.code; }), FEST_END: FEST_END, orderProfit: orderProfit, words: words, invoiceHtml: invoiceHtml, DEFAULTS: DEFAULTS };
 });

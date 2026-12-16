@@ -703,3 +703,8 @@ h1, h2, h3 { font-weight: var(--h-weight); letter-spacing: var(--h-track); }
 /* Share row on product page */
 .share { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .share .muted { font-size: 13px; margin-right: 4px; }
+
+/* Owner studio: one-tap sale panel */
+.panel.fest { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; border: 1.5px solid var(--gold, #C9973A); }
+.panel.fest > div { flex: 1 1 320px; min-width: 0; }
+.panel.fest.on { background: var(--ok-soft, #E1F4EA); border-color: var(--ok, #1E7A4E); }

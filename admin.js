@@ -107,6 +107,21 @@
   }
 
   /* ---------- dashboard ---------- */
+  // ----- one-tap festive sale -----
+  var FEST_END = new Date("2027-01-15T23:59:59+05:30").getTime();
+  var FEST_NOTE = "Christmas · New Year · Sankranti Sale";
+  function festLive() {
+    var now = Date.now();
+    return D.promos.filter(function (p) { return p.auto && p.active !== false && (!p.ends || p.ends > now) && (!p.starts || p.starts <= now); });
+  }
+  function festivePanel() {
+    var live = festLive();
+    if (live.length) return '<div class="panel fest on"><div><h2 style="margin:0">' + I("sparkle", 18) + ' Sale is live</h2><p class="muted" style="margin:4px 0 0">' +
+      live.map(function (p) { return "<b>" + esc(p.code) + "</b> " + esc(promoDesc(p)); }).join(" · ") + (live[0].ends ? " · ends " + dt(live[0].ends) : "") +
+      '. Customers see the sale banner and get the discount automatically.</p></div><button class="btn btn-line btn-sm" data-a="fest-stop">End sale now</button></div>';
+    return '<div class="panel fest"><div><h2 style="margin:0">' + I("sparkle", 18) + ' Christmas, New Year &amp; Sankranti sale</h2><p class="muted" style="margin:4px 0 0">One tap starts it until 15 January: <b>10% off on ₹499+</b>, <b>15% off on ₹999+</b> (up to ₹250), shipping ₹60 and <b>free from ₹499</b>. Shows the sale banner on the shop.</p></div>' +
+      '<button class="btn btn-primary" data-a="fest-start">' + I("sparkle", 18) + " Start festive sale</button></div>";
+  }
   function dashboard() {
     var now = Date.now(), from = V.range ? now - V.range * 86400000 : 0;
     var orders = D.orders.filter(function (o) { return isSale(o) && o.createdAt >= from; });
@@ -134,6 +149,7 @@
       return '<option value="' + r[0] + '"' + (V.range === r[0] ? " selected" : "") + ">" + r[1] + "</option>"; }).join("") + "</select>";
     var mixTot = mix.upi + mix.card + mix.cod || 1;
     frame(head("Good to see you", new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" }), rangeSel + '<button class="btn btn-primary btn-sm" data-a="new-product">' + I("plus", 16) + " Add a piece</button>") +
+      festivePanel() +
       '<div class="kpis">' +
         '<div class="kpi hero-k"><div class="k">' + I("coins", 17) + 'Profit</div><div class="v">' + inr(profit) + '</div><div class="s">' + (goods ? Math.round(profit / goods * 100) : 0) + "% margin on " + inr(goods) + " of goods</div></div>" +
         '<div class="kpi"><div class="k">' + I("chart", 17) + 'Sales</div><div class="v">' + inr(rev) + '</div><div class="s">' + orders.length + " orders · avg " + inr(orders.length ? rev / orders.length : 0) + "</div></div>" +
@@ -378,6 +394,7 @@
   function promos() {
     var now = Date.now();
     frame(head("Promos & offers", "Codes customers type in their bag", '<button class="btn btn-primary btn-sm" data-a="new-promo">' + I("plus", 16) + " New code</button>") +
+      festivePanel() +
       '<div class="panel"><h2>Bag message <small>SHOWN IN THE BAG AFTER A PIECE IS ADDED</small></h2><form class="promo-box" data-f="announce" style="margin:0"><input class="input" id="ann" name="announcement" value="' + esc(D.settings.announcement || "") + '" placeholder="e.g. Diwali sale: 15% off with DIWALI15"><button class="btn btn-primary btn-sm" style="min-height:46px">Publish</button></form></div>' +
       '<div class="panel"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Code</th><th>Offer</th><th>Dates</th><th class="r">Used</th><th>Automatic</th><th>Live</th><th></th></tr></thead><tbody>' +
       D.promos.map(function (p) {
@@ -494,6 +511,22 @@
         case "img-rot": keepForm(); t.disabled = true; setSaveBusy(true);
           try { draft.images[+t.dataset.ix] = await TK.rotatePhoto(draft.images[+t.dataset.ix], 90); } catch (e) { toast(I("alert", 18) + "<span>Couldn't turn that photo.</span>"); }
           drawEditor(); setSaveBusy(false); break;
+        case "fest-start": t.disabled = true; t.textContent = "Starting…";
+          try {
+            var base = { type: "percent", categories: [], starts: null, ends: FEST_END, maxUses: 0, note: FEST_NOTE, auto: true, public: true, active: true };
+            await TK.savePromo(Object.assign({ code: "FESTIVE10", value: 10, maxDiscount: 0, minOrder: 499 }, base));
+            await TK.savePromo(Object.assign({ code: "FESTIVE15", value: 15, maxDiscount: 250, minOrder: 999 }, base));
+            await TK.saveSettings({ shipFee: 60, freeShipAbove: 499, whatsapp: "", instagram: D.settings.instagram || "trinket116" });
+            await TK.log("Started festive sale", "FESTIVE10 + FESTIVE15 until 15 Jan, free shipping from ₹499");
+            toast(I("check", 18) + "<span>The festive sale is live on your shop.</span>", 5000); render();
+          } catch (e) { toast(I("alert", 18) + "<span>" + esc(e.message) + "</span>", 6000); t.disabled = false; t.textContent = "Start festive sale"; }
+          break;
+        case "fest-stop":
+          if (!t.dataset.sure) { t.dataset.sure = "1"; t.textContent = "Tap again to end the sale"; setTimeout(function () { if (document.body.contains(t)) { delete t.dataset.sure; t.textContent = "End sale now"; } }, 4000); break; }
+          t.disabled = true;
+          try { var lv = festLive(); for (var k = 0; k < lv.length; k++) await TK.savePromo(Object.assign({}, lv[k], { active: false })); await TK.log("Ended sale", lv.map(function (p) { return p.code; }).join(", ")); toast(I("check", 18) + "<span>Sale ended.</span>"); render(); }
+          catch (e) { toast(I("alert", 18) + "<span>" + esc(e.message) + "</span>", 6000); t.disabled = false; }
+          break;
         case "sharpen": t.disabled = true;
           try {
             var nn = await TK.refreshCovers(function (i, n) { t.textContent = "Improving " + i + " of " + n + "…"; });

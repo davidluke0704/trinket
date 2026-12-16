@@ -29,6 +29,13 @@
     if (!artCache[p.id]) artCache[p.id] = A.art(Object.assign({ kind: p.category }, p.art || {}));
     return artCache[p.id];
   }
+  function payWays() {
+    var st = S.settings || {}, w = [], cod = st.codMin != null ? +st.codMin : 1000;
+    if (TK.cfg.onlinePayments) w.push("Card");
+    if (TK.cfg.onlinePayments || st.upiId) w.push("UPI (Google Pay, PhonePe, Paytm)");
+    w.push(cod > 0 ? "cash on delivery on orders from " + inr(cod) : "cash on delivery");
+    return w.length > 1 ? w.slice(0, -1).join(", ") + " or " + w[w.length - 1] : w[0].charAt(0).toUpperCase() + w[0].slice(1);
+  }
   function views(n) { n = n || 0; return n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1).replace(/\.0$/, "") + "k" : String(n); }
   function stockChip(p) {
     if (p.stock <= 0) return '<span class="chip bad">Sold out</span>';
@@ -93,16 +100,14 @@
 
   /* ---------- shell ---------- */
   var ASSETS = window.TRINKET_ASSETS || { logo: "assets/trinket-logo.jpg", banner: "assets/trinket-banner.jpg" };
-  function instaUrl(h) {
-    h = String(h || "").trim();
-    if (!h) return "https://www.instagram.com/";
-    if (/^https?:/.test(h)) return h;
-    return "https://www.instagram.com/" + h.replace(/^@/, "") + "/";
+  var IG_DEFAULT = "trinket116";
+  function igName(h) {
+    h = String(h || "").trim() || IG_DEFAULT;
+    h = h.replace(/^https?:\/\/(www\.)?instagram\.com\//i, "").replace(/^@/, "").replace(/[?#].*$/, "").replace(/\/.*$/, "");
+    return /^[A-Za-z0-9._]{1,30}$/.test(h) ? h : IG_DEFAULT;
   }
-  function instaHandle(h) {
-    h = String(h || "").trim(); if (!h) return "";
-    return "@" + h.replace(/^https?:\/\/(www\.)?instagram\.com\//, "").replace(/^@/, "").replace(/\/.*$/, "");
-  }
+  function instaUrl(h) { return "https://www.instagram.com/" + igName(h) + "/"; }
+  function instaHandle(h) { return "@" + igName(h); }
   function shell() {
     var st = S.settings, ig = instaUrl(st.instagram), handle = instaHandle(st.instagram);
     var pics = S.products.filter(function (p) { return p.active !== false; }).sort(function (a, b) { return (b.views || 0) - (a.views || 0); }).slice(0, 6);
@@ -205,7 +210,7 @@
     var inBag = bag.filter(function (l) { return l.id === id; })[0];
     var max = Math.max(0, p.stock - (inBag ? inBag.qty : 0));
     var el = sheet("product", "full", esc(cat.label), '<div class="pd">' +
-      '<div class="pd-gallery"><div class="pd-main"><img src="' + imgs[imgIx] + '" alt="' + esc(p.name) + '"></div>' +
+      '<div class="pd-gallery"><div class="pd-main"' + (/^data:image\/(jpeg|png|webp)/.test(imgs[imgIx]) ? ' style="--pd-bg:url(\'' + imgs[imgIx] + '\')"' : "") + '><img src="' + imgs[imgIx] + '" alt="' + esc(p.name) + '"></div>' +
         (imgs.length > 1 ? '<div class="pd-thumbs">' + imgs.map(function (u, i) { return '<button data-act="pd-img" data-id="' + id + '" data-ix="' + i + '" aria-pressed="' + (i === imgIx) + '"><img src="' + u + '" alt=""></button>'; }).join("") + "</div>" : "") + "</div>" +
       '<div class="pd-info"><div class="by"><span>Designed by</span><span class="sign">Sheela Daniel</span></div><h1>' + esc(p.name) + "</h1>" + priceHtml(p) +
         '<div class="pd-stats">' + stockChip(p) + '<span class="stat-pill">' + I("eye", 16) + (p.views || 0).toLocaleString("en-IN") + " views</span>" +
@@ -217,7 +222,7 @@
           : '<div class="notice">' + I("info", 18) + "<span>Sold out for now. Save it to your wishlist and check back.</span></div>") +
         (offerFor(p) ? '<div class="nudge">' + I("sparkle", 18) + "<span><b>" + esc(offerFor(p).label) + "</b>. The offer is applied automatically in your bag.</span></div>" : "") +
         '<dl class="specs"><div><dt>Material</dt><dd>' + esc(p.material || "—") + "</dd></div><div><dt>Category</dt><dd>" + cat.label + "</dd></div><div><dt>Piece code</dt><dd class=\"mono\">" + esc(p.id) +
-        "</dd></div><div><dt>Payment</dt><dd>Card, UPI, or cash on delivery from " + inr(S.settings.codMin || 1000) + "</dd></div></dl>" +
+        "</dd></div><div><dt>Payment</dt><dd>" + payWays() + "</dd></div></dl>" +
       "</div></div>");
     el.dataset.qty = qty;
   }

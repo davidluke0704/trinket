@@ -35,41 +35,84 @@
   TK.isOwnerEmail = function (e) { return !!e && String(e).trim().toLowerCase() === String(CFG.ownerEmail || "").trim().toLowerCase(); };
   TK.uid = function (prefix) { return (prefix || "") + Date.now().toString(36).toUpperCase().slice(-5) + Math.random().toString(36).slice(2, 6).toUpperCase(); };
 
-  // Shrink a photo before it is stored: long edge 1200px, JPEG.
-  TK.compressImage = function (file, max, quality) {
-    max = max || 1200; quality = quality || 0.84;
-    return new Promise(function (resolve, reject) {
-      if (!/^image\//.test(file.type)) return reject(new Error("Please choose an image file (JPG, PNG or WebP)."));
-      var url = URL.createObjectURL(file), img = new Image();
-      img.onload = function () {
-        var s = Math.min(1, max / Math.max(img.width, img.height));
-        var c = document.createElement("canvas");
-        c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
-        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-        URL.revokeObjectURL(url);
-        c.toBlob(function (b) { resolve(b); }, "image/jpeg", quality);
-      };
-      img.onerror = function () { reject(new Error("That image couldn't be read. Try a JPG or PNG.")); };
-      img.src = url;
+  // ---------- Photos ----------
+  // Phone photos are turned into sharp, small JPEGs before they are stored in the free database.
+  var HEIC_LIB = "https://cdnjs.cloudflare.com/ajax/libs/heic2any/0.0.4/heic2any.min.js";
+  function isHeic(file) { return /heic|heif/i.test(file.type || "") || /\.(heic|heif)$/i.test(file.name || ""); }
+  function loadScript(src) {
+    return new Promise(function (res, rej) {
+      if (document.querySelector('script[src="' + src + '"]')) return res();
+      var sc = document.createElement("script"); sc.src = src; sc.onload = res; sc.onerror = function () { rej(new Error("Couldn't load the photo converter. Check your internet and try again.")); };
+      document.head.appendChild(sc);
     });
+  }
+  function decodeBlob(blob) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(blob), im = new Image();
+      im.onload = function () { resolve({ img: im, done: function () { URL.revokeObjectURL(url); } }); };
+      im.onerror = function () { URL.revokeObjectURL(url); reject(new Error("decode")); };
+      im.src = url;
+    });
+  }
+  TK.decodePhoto = async function (file) {
+    var okType = /^image\//.test(file.type || "") || /\.(jpe?g|png|webp|gif|heic|heif|avif)$/i.test(file.name || "");
+    if (!okType) throw new Error((file.name || "That file") + " isn't a photo. Choose a JPG, PNG or iPhone photo.");
+    try { return await decodeBlob(file); }
+    catch (e) {
+      if (!isHeic(file)) throw new Error((file.name || "That photo") + " couldn't be opened. Try saving it as a JPG first, or take a screenshot of it.");
+      await loadScript(HEIC_LIB);
+      var jpg = await window.heic2any({ blob: file, toType: "image/jpeg", quality: 0.92 });
+      return decodeBlob(Array.isArray(jpg) ? jpg[0] : jpg);
+    }
   };
-  // Photos are kept inside the free database, so each one is shrunk to about 150 KB.
-  TK.fileToPhoto = async function (file) {
-    var tries = [[1100, 0.8], [1000, 0.74], [900, 0.68], [800, 0.62], [700, 0.58]], b;
-    for (var i = 0; i < tries.length; i++) { b = await TK.compressImage(file, tries[i][0], tries[i][1]); if (b.size <= 150000) break; }
+  // Draw an image (optionally rotated / cropped) to a canvas of at most maxPx pixels.
+  function draw(img, o) {
+    o = o || {};
+    var rot = ((o.rotate || 0) % 360 + 360) % 360, sw = img.naturalWidth || img.width, sh = img.naturalHeight || img.height;
+    var sx = 0, sy = 0;
+    if (o.aspect) { // centre-crop to width/height = aspect
+      if (sw / sh > o.aspect) { var nw = Math.round(sh * o.aspect); sx = Math.round((sw - nw) / 2); sw = nw; }
+      else { var nh = Math.round(sw / o.aspect); sy = Math.round((sh - nh) / 2); sh = nh; }
+    }
+    var s = Math.min(1, Math.sqrt((o.maxPx || 1.4e6) / (sw * sh)), (o.maxEdge || 1800) / Math.max(sw, sh));
+    var w = Math.max(1, Math.round(sw * s)), h = Math.max(1, Math.round(sh * s));
+    var side = rot % 180 !== 0;
+    var c = document.createElement("canvas"); c.width = side ? h : w; c.height = side ? w : h;
+    var g = c.getContext("2d"); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
+    g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height);
+    g.translate(c.width / 2, c.height / 2); g.rotate(rot * Math.PI / 180);
+    g.drawImage(img, sx, sy, sw, sh, -w / 2, -h / 2, w, h);
+    return c;
+  }
+  function toJpeg(c, q) { return new Promise(function (r) { c.toBlob(function (b) { r(b); }, "image/jpeg", q); }); }
+  // Re-encode until it fits: first lower quality a little, then size.
+  async function fit(img, o, budget) {
+    var steps = [[1, .86], [1, .8], [1, .74], [.75, .8], [.75, .72], [.55, .74], [.4, .7]], b;
+    for (var i = 0; i < steps.length; i++) {
+      var c = draw(img, Object.assign({}, o, { maxPx: (o.maxPx || 1.4e6) * steps[i][0] }));
+      b = await toJpeg(c, steps[i][1]);
+      if (b.size <= budget) break;
+    }
     return blobToDataURL(b);
+  }
+  // A shop photo: up to ~1.4 megapixels, at most 175 KB, so 4 photos fit in one free-database record.
+  TK.fileToPhoto = async function (file) {
+    var d = await TK.decodePhoto(file);
+    try { return await fit(d.img, { maxPx: 1.4e6, maxEdge: 1800 }, 175000); } finally { d.done(); }
   };
+  TK.compressImage = function (file) { return TK.fileToPhoto(file); };
+  // Turn a stored photo by 90 degrees.
+  TK.rotatePhoto = async function (dataUrl, deg) {
+    var im = await new Promise(function (r, j) { var i = new Image(); i.onload = function () { r(i); }; i.onerror = j; i.src = dataUrl; });
+    return fit(im, { rotate: deg || 90, maxPx: 1.4e6, maxEdge: 1800 }, 175000);
+  };
+  // The shop-grid picture: cropped to the card's 4:5 shape, sharp on phones, about 50 KB.
   TK.makeThumb = function (dataUrl) {
     return new Promise(function (resolve) {
-      var img = new Image();
-      img.onload = function () {
-        var s = Math.min(1, 520 / Math.max(img.width, img.height)), c = document.createElement("canvas");
-        c.width = Math.round(img.width * s); c.height = Math.round(img.height * s);
-        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
-        resolve(c.toDataURL("image/jpeg", 0.72));
-      };
-      img.onerror = function () { resolve(""); };
-      img.src = dataUrl;
+      var im = new Image();
+      im.onload = function () { fit(im, { aspect: 4 / 5, maxPx: 640 * 800, maxEdge: 800 }, 70000).then(resolve, function () { resolve(""); }); };
+      im.onerror = function () { resolve(""); };
+      im.src = dataUrl;
     });
   };
   function blobToDataURL(b) {
@@ -250,6 +293,7 @@
       deleteProduct: async function (id) { var d = load(); d.products = d.products.filter(function (x) { return x.id !== id; }); delete d.costs[id]; save(); },
       uploadImage: async function (file) { return TK.fileToPhoto(file); },
       photos: async function (id) { var p = load().products.filter(function (x) { return x.id === id; })[0]; return p ? (p.images || []) : []; },
+      refreshCovers: async function (progress) { var l = load().products.filter(function (p) { return (p.images || []).length; }); if (progress) progress(l.length, l.length); return l.length; },
       ownerSetup: async function (email, pw) {
         if (!TK.isOwnerEmail(email)) throw new Error("Only the owner's email can open this studio.");
         var d = load(), key = String(email).trim().toLowerCase();
@@ -487,6 +531,16 @@
       deleteProduct: async function (id) { await col("products").doc(id).delete(); await col("costs").doc(id).delete().catch(function () {}); await col("photos").doc(id).delete().catch(function () {}); TK.emit("change"); },
       uploadImage: async function (file) { return TK.fileToPhoto(file); },
       photos: async function (id) { var d = await col("photos").doc(id).get(); return d.exists ? (d.data().list || []) : []; },
+      // Rebuild every piece's shop-grid picture from its stored photos (sharper covers).
+      refreshCovers: async function (progress) {
+        var prods = all(await col("products").get()).filter(function (p) { return p.photoCount; }), n = 0;
+        for (var i = 0; i < prods.length; i++) {
+          var d = await col("photos").doc(prods[i].id).get(), list = d.exists ? (d.data().list || []) : [];
+          if (list[0]) { var cv = await TK.makeThumb(list[0]); if (cv) { await col("products").doc(prods[i].id).update({ cover: cv }); n++; } }
+          if (progress) progress(i + 1, prods.length);
+        }
+        TK.emit("change"); return n;
+      },
       ownerSetup: async function (email, pw) { return E.signInEmail(email, pw); },
       hasAccount: async function () { return true; },
       costs: async function () { var m = {}; (await col("costs").get()).docs.forEach(function (d) { m[d.id] = d.data().cost; }); return m; },

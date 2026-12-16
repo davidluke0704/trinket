@@ -182,7 +182,7 @@
       '<div class="panel"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Piece</th><th>Category</th><th class="r">Price</th><th class="r">Cost</th><th class="r">Margin</th><th>Stock</th><th class="r">Views</th><th>On sale</th><th></th></tr></thead><tbody>' +
       l.map(function (p) {
         var c = D.costs[p.id] || 0, m = p.price ? Math.round((p.price - c) / p.price * 100) : 0;
-        return '<tr><td><div style="display:flex;gap:10px;align-items:center;min-width:200px"><img class="thumb" src="' + img(p) + '" alt=""><div><div class="pname">' + esc(p.name) + '</div><div class="muted mono" style="font-size:11px">' + esc(p.id) + " · " + (p.images && p.images.length ? p.images.length + " photo" + (p.images.length > 1 ? "s" : "") : "no photo yet") + "</div></div></div></td>" +
+        return '<tr><td><div style="display:flex;gap:10px;align-items:center;min-width:200px"><img class="thumb" src="' + img(p) + '" alt=""><div><div class="pname">' + esc(p.name) + '</div><div class="muted mono" style="font-size:11px">' + esc(p.id) + " · " + (function (n) { return n ? n + " photo" + (n > 1 ? "s" : "") : "no photo yet"; })((p.images || []).length || p.photoCount || 0) + "</div></div></div></td>" +
           "<td>" + CATS[p.category] + '</td><td class="r">' + inr(p.price) + (p.mrp ? '<div class="muted" style="font-size:11.5px"><s>' + inr(p.mrp) + "</s></div>" : "") + '</td><td class="r">' + inr(c) + '</td><td class="r">' + m + "%</td><td>" + stockChip(p.stock) +
           '</td><td class="r">' + (p.views || 0).toLocaleString("en-IN") + '</td><td><label class="toggle" style="min-height:0"><input type="checkbox" data-a="toggle-active" data-id="' + p.id + '"' + (p.active !== false ? " checked" : "") + ' aria-label="On sale"></label></td>' +
           '<td><div style="display:flex;gap:2px"><button class="iconbtn" data-a="edit-product" data-id="' + p.id + '" aria-label="Edit">' + I("edit", 18) + '</button><button class="iconbtn" data-a="del-product" data-id="' + p.id + '" aria-label="Delete">' + I("trash", 18) + "</button></div></td></tr>";
@@ -193,17 +193,22 @@
     var p = id ? D.products.filter(function (x) { return x.id === id; })[0] : null;
     draft = p ? JSON.parse(JSON.stringify(p)) : { category: "earrings", images: [], active: true, featured: false, stock: 10, art: { gem: "#7B1E3E", metal: "gold", variant: 0 } };
     if (p) { draft.cost = D.costs[p.id] || 0; delete draft.cover; delete draft.photoCount; }
-    if (p && p.photoCount && !(p.images || []).length) { try { draft.images = await TK.photos(p.id); } catch (e) { draft.images = []; } }
+    if (p && p.photoCount && !(p.images || []).length) {
+      try { draft.images = await TK.photos(p.id); } catch (e) { draft.images = []; }
+      if (!draft.images.length) { draft.photosMissing = true; toast(I("alert", 18) + "<span>This piece's photos couldn't be loaded. Check your internet. Saving now keeps the photos it already has.</span>", 6000); }
+    }
     drawEditor();
   }
   function drawEditor() {
     var p = draft;
     var imgs = '<div class="imgs" id="imgs">' + (p.images || []).map(function (u, i) {
       return '<div class="im"><img src="' + u + '" alt="">' + (i === 0 ? '<span class="cover">COVER</span>' : '<button type="button" data-a="img-cover" data-ix="' + i + '" style="top:4px;left:4px;right:auto" aria-label="Make cover">' + I("sparkle", 14) + "</button>") +
-        '<button type="button" data-a="img-rm" data-ix="' + i + '" aria-label="Remove photo">' + I("close", 14) + "</button></div>"; }).join("") + "</div>";
+        '<button type="button" data-a="img-rm" data-ix="' + i + '" aria-label="Remove photo">' + I("close", 14) + "</button>" +
+        '<button type="button" class="rot" data-a="img-rot" data-ix="' + i + '" aria-label="Turn photo">' + I("refresh", 14) + "</button></div>"; }).join("") +
+      (photoBusy ? '<div class="im busy"><span>' + esc(photoBusy) + "</span></div>" : "") + "</div>";
     sheet("editor", "right", p.id ? "Edit piece" : "New piece",
       '<form class="form-grid" data-f="product" id="pform">' +
-      '<div class="field"><span>Photos</span>' + imgs + '<label class="drop" id="drop">' + I("upload", 26) + '<b>Upload photos</b><span class="hint">Drag here or tap to choose. JPG, PNG or WebP. Up to 4 photos. The first one is the cover.</span><input type="file" id="pfiles" accept="image/*" multiple hidden></label>' +
+      '<div class="field"><span>Photos</span>' + imgs + '<label class="drop" id="drop">' + I("upload", 26) + '<b>Upload photos</b><span class="hint">Tap to choose from your phone, or drag here. Any photo works, including iPhone photos. Up to 4; the first is the cover. Use the turn button if one is sideways.</span><input type="file" id="pfiles" accept="image/*" multiple hidden></label>' +
         (!(p.images || []).length ? '<span class="hint">Until you add a photo, the shop shows an illustration of the piece.</span>' : "") + "</div>" +
       '<label class="field"><span>Name</span><input class="input" id="p-name" name="name" required value="' + esc(p.name || "") + '"></label>' +
       '<div class="row2"><label class="field"><span>Category</span><select class="input" id="p-cat" name="category">' + Object.keys(CATS).map(function (k) { return '<option value="' + k + '"' + (p.category === k ? " selected" : "") + ">" + CATS[k] + "</option>"; }).join("") + "</select></label>" +
@@ -231,6 +236,8 @@
     ["name", "category", "stock", "price", "mrp", "cost", "material", "description"].forEach(function (k) { draft[k] = f[k].value; });
     draft.active = f.active.checked; draft.featured = f.featured.checked;
   }
+  var photoBusy = "";
+  function setSaveBusy(on) { var b = document.getElementById("p-save"); if (b) { b.disabled = !!on; b.style.opacity = on ? ".6" : ""; } }
   async function addFiles(files) {
     keepForm();
     var list = Array.from(files || []);
@@ -238,12 +245,15 @@
     var room = 4 - (draft.images || []).length;
     if (room <= 0) { toast(I("info", 18) + "<span>Each piece can have up to 4 photos. Remove one to add another.</span>", 4500); return; }
     if (list.length > room) { toast(I("info", 18) + "<span>Only the first " + room + " photo" + (room > 1 ? "s were" : " was") + " added. Each piece can have up to 4.</span>", 4500); list = list.slice(0, room); }
-    toast(I("upload", 18) + "<span>Uploading " + list.length + " photo" + (list.length > 1 ? "s" : "") + "…</span>");
+    var added = 0;
     for (var i = 0; i < list.length; i++) {
-      try { draft.images = (draft.images || []).concat([await TK.uploadImage(list[i])]); }
-      catch (e) { toast(I("alert", 18) + "<span>" + esc(e.message) + "</span>", 5000); }
+      photoBusy = "Preparing " + (list.length > 1 ? (i + 1) + " of " + list.length : "photo") + "…";
+      keepForm(); drawEditor(); setSaveBusy(true);
+      try { draft.images = (draft.images || []).concat([await TK.uploadImage(list[i])]); added++; draft.photosMissing = false; }
+      catch (e) { toast(I("alert", 18) + "<span>" + esc(e.message) + "</span>", 6000); }
     }
-    drawEditor();
+    photoBusy = ""; keepForm(); drawEditor(); setSaveBusy(false);
+    if (added) toast(I("check", 18) + "<span>" + added + " photo" + (added > 1 ? "s" : "") + " ready. Tap <b>Save</b> to put " + (added > 1 ? "them" : "it") + " in the shop.</span>", 4500);
   }
 
   /* ---------- stock ---------- */
@@ -422,10 +432,11 @@
       '<div class="row2"><label class="field"><span>Your UPI ID (where customers pay)</span><input class="input mono" id="s-upi" name="upiId" value="' + esc(s.upiId || "") + '" placeholder="e.g. 9490781097@ybl"></label><label class="field"><span>Name on that UPI account</span><input class="input" id="s-upin" name="upiName" value="' + esc(s.upiName || "") + '" placeholder="As your UPI app shows it"></label></div>' +
       '<p class="hint" style="margin:-6px 0 0">Leave the UPI ID empty to hide UPI at checkout. Customers pay you directly (no fees); you confirm each payment in Orders.</p>' +
       '<label class="field"><span>Cash on delivery from (₹)</span><input class="input num" id="s-cod" name="codMin" type="number" min="0" value="' + (s.codMin != null ? s.codMin : 1000) + '"><span class="hint">Orders below this pay by card or UPI. The checkout server enforces it too.</span></label>' +
-      '<label class="field"><span>Instagram page</span><input class="input" id="s-ig" name="instagram" value="' + esc(s.instagram || "") + '" placeholder="@yourhandle or full Instagram link"><span class="hint">Shown on the shop as "Follow Trinket on Instagram".</span></label>' +
+      '<label class="field"><span>Instagram page</span><input class="input" id="s-ig" name="instagram" value="' + esc(s.instagram || "trinket116") + '" placeholder="@yourhandle or full Instagram link"><span class="hint">Shown on the shop as "Follow Trinket on Instagram".</span></label>' +
       '<div class="field"><span>Website background</span><div class="skin-pick">' + SKINS.map(function (k) { return '<label><input type="radio" name="skin" value="' + k[0] + '"' + ((s.skin || "aurora") === k[0] ? " checked" : "") + '><span class="sw" style="background:' + k[2] + '"></span>' + k[1] + "</label>"; }).join("") + '</div><span class="hint">Changes the background of the shop for every customer.</span></div>' +
       '<div class="field"><span>Lettering style</span><div class="font-pick">' + FONTS.map(function (k) { return '<label><input type="radio" name="font" value="' + k[0] + '"' + ((s.font || "luxe") === k[0] ? " checked" : "") + '><span class="smp" style="font-family:' + k[2] + '">Little treasures</span>' + k[1] + "</label>"; }).join("") + '</div></div>' +
       '<div><button class="btn btn-primary">' + I("check", 18) + " Save settings</button></div></form></div>" +
+      '<div class="panel"><h2>Shop photos</h2><p class="muted" style="margin-top:0">New photos are made sharp automatically. Tap once to also sharpen the pictures of pieces you added before this update.</p><button class="btn btn-line btn-sm" data-a="sharpen">' + I("sparkle", 16) + ' Make shop photos sharper</button></div>' +
       '<div class="panel"><h2>Admin access</h2><div class="lockline" style="margin-bottom:14px">' + I("lock", 20) + '<span>Only <b>' + esc(TK.cfg.ownerEmail) + "</b> can open this studio. To change it, update the email in trinket-config.js and the owner ID in firestore.rules, then redeploy. See SETUP-GUIDE.md.</span></div>" +
       (TK.mode === "demo" ? '<h2 style="margin-top:8px">Demo data</h2><p class="muted" style="margin-top:0">Everything here is saved only in this browser.</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-line btn-sm" data-a="clear-samples">Clear sample orders</button><button class="btn btn-line btn-sm" data-a="reset-demo" id="reset-demo">' + I("refresh", 16) + " Reset demo</button></div>"
         : '<p class="muted">Live mode · Firebase project <b class="mono">' + esc(TK.cfg.firebase.projectId) + "</b></p>") + "</div></div>");
@@ -480,6 +491,15 @@
           else { t.dataset.sure = "1"; t.innerHTML = '<span class="flag" style="font-size:12px">Sure?</span>'; t.style.width = "auto"; t.style.padding = "0 8px"; setTimeout(function () { if (document.body.contains(t)) render(); }, 3000); }
           break;
         case "img-rm": keepForm(); draft.images.splice(+t.dataset.ix, 1); drawEditor(); break;
+        case "img-rot": keepForm(); t.disabled = true; setSaveBusy(true);
+          try { draft.images[+t.dataset.ix] = await TK.rotatePhoto(draft.images[+t.dataset.ix], 90); } catch (e) { toast(I("alert", 18) + "<span>Couldn't turn that photo.</span>"); }
+          drawEditor(); setSaveBusy(false); break;
+        case "sharpen": t.disabled = true;
+          try {
+            var nn = await TK.refreshCovers(function (i, n) { t.textContent = "Improving " + i + " of " + n + "…"; });
+            await TK.log("Sharpened shop photos", nn + " pieces"); toast(I("check", 18) + "<span>Done. " + nn + " shop photos are sharper now.</span>", 5000); render();
+          } catch (e) { toast(I("alert", 18) + "<span>" + esc(e.message) + "</span>", 6000); t.disabled = false; t.textContent = "Make shop photos sharper"; }
+          break;
         case "img-cover": keepForm(); var im = draft.images.splice(+t.dataset.ix, 1)[0]; draft.images.unshift(im); drawEditor(); break;
         case "sfilter": V.sFilter = t.dataset.v; render(); break;
         case "st": var inp = document.getElementById("st-" + id), n = Math.max(0, (+inp.value || 0) + +t.dataset.d); inp.value = n; await setStock(id, n); break;
@@ -555,9 +575,11 @@
         await TK.ownerSetup(d.email, d.pw); gateMode = "signin";
         await TK.log("Owner password set", ""); V.view = "dashboard"; render();
       } else if (kind === "product") {
+        if (photoBusy) throw new Error("Wait a moment, your photos are still being prepared.");
         keepForm();
         var p = { id: draft.id, name: d.name.trim(), category: d.category, price: Math.round(+d.price), mrp: +d.mrp > +d.price ? Math.round(+d.mrp) : null, stock: Math.max(0, Math.round(+d.stock)),
-          cost: d.cost === "" ? null : Math.round(+d.cost), material: d.material.trim(), description: d.description.trim(), active: !!f.active.checked, featured: !!f.featured.checked, images: draft.images || [], art: draft.art || null };
+          cost: d.cost === "" ? null : Math.round(+d.cost), material: d.material.trim(), description: d.description.trim(), active: !!f.active.checked, featured: !!f.featured.checked, images: draft.photosMissing ? undefined : (draft.images || []), art: draft.art || null };
+        if (p.images === undefined) delete p.images;
         if (!p.id) delete p.id;
         if (!(p.price > 0)) throw new Error("Enter a selling price above zero.");
         var nid = await TK.saveProduct(p);
@@ -577,7 +599,7 @@
         await TK.saveSettings({ announcement: d.announcement.trim() }); await TK.log("Bag message", d.announcement.trim() || "(removed)");
         toast(I("check", 18) + "<span>Bag message published.</span>"); render();
       } else if (kind === "settings") {
-        var s = { whatsapp: "", email: d.email.trim(), bizAddress: String(d.bizAddress || "").trim().slice(0, 300), gstin: String(d.gstin || "").trim().toUpperCase().slice(0, 15), shipFee: +d.shipFee || 0, freeShipAbove: +d.freeShipAbove || 0, codMin: +d.codMin || 0, instagram: d.instagram.trim(), upiId: d.upiId.trim(), upiName: d.upiName.trim(), skin: d.skin || "aurora", font: d.font || "luxe" };
+        var s = { whatsapp: "", email: d.email.trim(), bizAddress: String(d.bizAddress || "").trim().slice(0, 300), gstin: String(d.gstin || "").trim().toUpperCase().slice(0, 15), shipFee: +d.shipFee || 0, freeShipAbove: +d.freeShipAbove || 0, codMin: +d.codMin || 0, instagram: String(d.instagram || "").trim().replace(/^https?:\/\/(www\.)?instagram\.com\//i, "").replace(/^@/, "").replace(/[?#].*$/, "").replace(/\/.*$/, ""), upiId: d.upiId.trim(), upiName: d.upiName.trim(), skin: d.skin || "aurora", font: d.font || "luxe" };
         await TK.saveSettings(s); await TK.log("Settings saved", "Shipping " + inr(s.shipFee) + ", free from " + inr(s.freeShipAbove) + ", COD from " + inr(s.codMin));
         document.documentElement.dataset.skin = s.skin; document.documentElement.dataset.font = s.font; toast(I("check", 18) + "<span>Settings saved.</span>"); render();
       }

@@ -279,7 +279,9 @@ textarea.input { min-height: 96px; resize: vertical; }
 .pd { display: grid; grid-template-columns: 1.05fr 1fr; gap: 40px; max-width: 1140px; margin: 0 auto; width: 100%; }
 .pd-gallery { display: grid; gap: 10px; min-width: 0; }
 .pd-main { border-radius: var(--arch); overflow: hidden; aspect-ratio: 4 / 5; background: var(--surface-2); }
-.pd-main img { width: 100%; height: 100%; object-fit: cover; }
+.pd-main { position: relative; }
+.pd-main img { position: relative; width: 100%; height: 100%; object-fit: contain; }
+.pd-main::before { content: ""; position: absolute; inset: -20px; background: var(--pd-bg, none) center / cover; filter: blur(22px) saturate(1.1); opacity: .55; }
 .pd-thumbs { display: flex; gap: 8px; overflow-x: auto; }
 .pd-thumbs button { width: 64px; height: 80px; border-radius: 10px; overflow: hidden; border: 2px solid transparent; flex: none; }
 .pd-thumbs button[aria-pressed="true"] { border-color: var(--gold); }
@@ -443,6 +445,9 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 .imgs .im { position: relative; width: 84px; height: 104px; border-radius: 42px 42px 6px 6px / 30px 30px 6px 6px; overflow: hidden; background: var(--surface-2); }
 .imgs .im img { width: 100%; height: 100%; object-fit: cover; }
 .imgs .im button { position: absolute; top: 34%; right: 4px; width: 26px; height: 26px; border-radius: 50%; background: var(--surface); display: grid; place-items: center; box-shadow: 0 2px 6px rgba(0,0,0,.2); }
+.imgs .im .rot { top: auto; bottom: 4px; right: 4px; }
+.imgs .im.busy { display: grid; place-items: center; text-align: center; padding: 8px; font-size: 11.5px; color: var(--muted); border: 1.5px dashed var(--line); animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .55; } }
 .imgs .im .cover { position: absolute; left: 4px; bottom: 4px; font: 600 9.5px var(--f-mono); background: var(--gold); color: #1E1206; padding: 1px 6px; border-radius: 6px; }
 .notice { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 14px; background: var(--warn-soft); color: var(--warn); font-size: 13.5px; }
 .notice.info { background: var(--surface-2); color: var(--muted); }

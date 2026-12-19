@@ -16,6 +16,22 @@
     ["pearl", "Pearl white", "linear-gradient(135deg,#fff,#F6F2FA)"], ["lavender", "Soft lavender", "linear-gradient(135deg,#F6F0FD,#EADCFB)"], ["emerald", "Emerald gold", "linear-gradient(135deg,#0A2621,#1E4A40)"],
     ["midnight", "Midnight gold", "linear-gradient(135deg,#0E0E12,#2A2618)"], ["violet", "Royal violet", "linear-gradient(135deg,#1B0B2E,#4A1E7A)"]];
   var FONTS = [["luxe", "Luxe (Bodoni)", "'Bodoni Moda',serif"], ["classic", "Classic (Playfair)", "'Playfair Display',serif"], ["modern", "Modern (Outfit)", "Outfit,sans-serif"], ["bold", "Bold (Syne)", "Syne,sans-serif"]];
+
+  // ----- Trinket logo mark: a faceted gold gem with a sparkle -----
+  var markN = 0;
+  function logoMark(size, cls) {
+    var g = "tkg" + (++markN);
+    return '<svg class="tk-mark' + (cls ? " " + cls : "") + '" width="' + size + '" height="' + size + '" viewBox="0 0 100 100" aria-hidden="true">' +
+      '<defs><linearGradient id="' + g + '" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFF1C9"/><stop offset=".45" stop-color="#E2B45A"/><stop offset="1" stop-color="#A06C22"/></linearGradient></defs>' +
+      '<circle cx="50" cy="52" r="43" fill="none" stroke="url(#' + g + ')" stroke-width="2.6"/><circle cx="50" cy="52" r="37.5" fill="none" stroke="url(#' + g + ')" stroke-width="1"/>' +
+      '<path d="M30 33h40v9.5h-2.4c-.6-3.6-2.2-5.4-6-5.4h-7.4v31.6c0 2.8 1 3.8 4.6 4.1v2.2H41.2v-2.2c3.6-.3 4.6-1.3 4.6-4.1V37.1h-7.4c-3.8 0-5.4 1.8-6 5.4H30z" fill="url(#' + g + ')"/>' +
+      '<path d="M50 1.5l2.3 4.7 4.7 2.3-4.7 2.3L50 15.5l-2.3-4.7-4.7-2.3 4.7-2.3z" fill="url(#' + g + ')"/></svg>';
+  }
+  function logoLockup() {
+    return '<div class="tk-emblem" role="img" aria-label="Trinket by Sheela Daniel">' + logoMark(130, "big") +
+      '<span class="wm">Trinket</span><span class="wb">by Sheela Daniel</span>' +
+      '<span class="tk-rule" aria-hidden="true"><i></i>' + logoMark(20) + '<i></i></span><span class="tk-tag">Handmade jewellery</span></div>';
+  }
   var ASSETS = window.TRINKET_ASSETS || { logo: "assets/trinket-logo.jpg", banner: "assets/trinket-banner.jpg" };
 
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
@@ -77,7 +93,7 @@
         '<button type="button" class="btn btn-quiet btn-sm" data-a="forgot">Forgot password?</button></form>';
     }
     root.innerHTML = '<div class="gate"><div class="gate-art"><span></span>' +
-      '<div><img class="banner" src="' + ASSETS.banner + '" alt="Trinket"><div class="eyebrow" style="margin-top:22px">Owner studio</div>' +
+      '<div>' + logoLockup() + '<div class="eyebrow" style="margin-top:22px">Owner studio</div>' +
       '<p style="max-width:40ch;opacity:.8;margin:10px 0 0">Photos, prices, promos, stock, payments and profit for Trinket, in one place.</p></div>' +
       '<div style="font-size:12px;opacity:.6">' + (demo ? "Demo mode · data stays in this browser" : "Secured by Firebase") + "</div></div>" +
       '<div class="gate-form"><div class="gate-card"><h1>Owner sign in</h1>' + form +
@@ -93,12 +109,12 @@
     var openOrders = D.orders.filter(function (o) { return o.status === "placed" || o.status === "packed" || o.paymentStatus === "upi_verify"; }).length;
     var toCheck = D.orders.filter(function (o) { return o.paymentStatus === "upi_verify" && o.status !== "cancelled"; });
     var low = D.products.filter(function (p) { return p.stock <= 3; }).length;
-    root.innerHTML = '<div class="adm"><aside class="side" id="side"><a class="brand" href="index.html" data-a="to-shop" style="flex-direction:column;align-items:flex-start;gap:6px"><span class="wordmark"><span class="wm">Trinket</span><span class="wb">by Sheela Daniel</span></span><span class="tagline">Owner studio</span></a><nav>' +
+    root.innerHTML = '<div class="adm"><aside class="side" id="side"><a class="brand" href="index.html" data-a="to-shop" style="flex-direction:column;align-items:flex-start;gap:6px"><span class="wordmark with-mark">' + logoMark(34) + '<span class="wm">Trinket</span><span class="wb">by Sheela Daniel</span></span><span class="tagline">Owner studio</span></a><nav>' +
       NAV.map(function (n) {
         var ct = n[0] === "orders" && openOrders ? '<span class="ct">' + openOrders + "</span>" : n[0] === "stock" && low ? '<span class="ct">' + low + "</span>" : "";
         return '<button data-a="nav" data-v="' + n[0] + '"' + (V.view === n[0] ? ' aria-current="page"' : "") + ">" + I(n[1], 19) + n[2] + ct + "</button>";
       }).join("") + '</nav><div class="owner"><span>Signed in as owner</span><b style="overflow-wrap:anywhere">' + esc(TK.user.email) + '</b><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn btn-sm btn-gold" data-a="to-shop">' + I("store", 16) + ' Shop</button><button class="btn btn-sm" style="color:var(--velvet-ink);border:1px solid rgba(255,255,255,.2)" data-a="signout">' + I("logout", 16) + " Sign out</button></div></div></aside>" +
-      '<main class="main"><div class="mtop"><button class="iconbtn" data-a="menu" aria-label="Menu">' + I("menu") + '</button><span class="wordmark"><span class="wm" style="font-size:34px">Trinket</span></span><span class="eyebrow" style="margin-left:auto">Owner</span></div>' +
+      '<main class="main"><div class="mtop"><button class="iconbtn" data-a="menu" aria-label="Menu">' + I("menu") + '</button><span class="wordmark with-mark">' + logoMark(28) + '<span class="wm">Trinket</span></span><span class="eyebrow" style="margin-left:auto">Owner</span></div>' +
       '<div class="main-in" style="margin-top:14px">' + (toCheck.length ? '<div class="notice">' + I("upi", 18) + '<span class="grow"><b>' + toCheck.length + " UPI payment" + (toCheck.length > 1 ? "s" : "") + " to check.</b> Look for the transaction ID in your UPI app, then mark the order paid or not received.</span><button class=\"btn btn-line btn-sm\" data-a=\"order\" data-id=\"" + esc(toCheck[0].id) + "\">Check now</button></div>" : "") + (TK.mode === "demo" ? '<div class="notice">' + I("info", 18) + '<span class="grow"><b>Demo mode:</b> you only see orders placed in this same browser on this device. Orders from other phones or computers appear once Firebase is connected (see SETUP-GUIDE.md).</span></div>' : "") + (TK.mode === "demo" && D.orders.some(function (o) { return o.sample; }) ? '<div class="notice info">' + I("info", 18) + '<span class="grow">You\'re looking at sample orders, payments and customers so the dashboard has something to show. Pieces and promos are real demo records you can edit.</span><button class="btn btn-line btn-sm" data-a="clear-samples">Clear sample orders</button></div>' : "") +
       content + "</div></main></div>";
   }

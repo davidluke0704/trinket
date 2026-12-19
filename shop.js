@@ -144,6 +144,22 @@
   document.addEventListener("keydown", function (e) { if (e.key === "Escape" && topSheet()) closeSheet(topSheet()); });
 
   /* ---------- shell ---------- */
+
+  // ----- Trinket logo mark: a faceted gold gem with a sparkle -----
+  var markN = 0;
+  function logoMark(size, cls) {
+    var g = "tkg" + (++markN);
+    return '<svg class="tk-mark' + (cls ? " " + cls : "") + '" width="' + size + '" height="' + size + '" viewBox="0 0 100 100" aria-hidden="true">' +
+      '<defs><linearGradient id="' + g + '" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFF1C9"/><stop offset=".45" stop-color="#E2B45A"/><stop offset="1" stop-color="#A06C22"/></linearGradient></defs>' +
+      '<circle cx="50" cy="52" r="43" fill="none" stroke="url(#' + g + ')" stroke-width="2.6"/><circle cx="50" cy="52" r="37.5" fill="none" stroke="url(#' + g + ')" stroke-width="1"/>' +
+      '<path d="M30 33h40v9.5h-2.4c-.6-3.6-2.2-5.4-6-5.4h-7.4v31.6c0 2.8 1 3.8 4.6 4.1v2.2H41.2v-2.2c3.6-.3 4.6-1.3 4.6-4.1V37.1h-7.4c-3.8 0-5.4 1.8-6 5.4H30z" fill="url(#' + g + ')"/>' +
+      '<path d="M50 1.5l2.3 4.7 4.7 2.3-4.7 2.3L50 15.5l-2.3-4.7-4.7-2.3 4.7-2.3z" fill="url(#' + g + ')"/></svg>';
+  }
+  function logoLockup() {
+    return '<div class="tk-emblem" role="img" aria-label="Trinket by Sheela Daniel">' + logoMark(130, "big") +
+      '<span class="wm">Trinket</span><span class="wb">by Sheela Daniel</span>' +
+      '<span class="tk-rule" aria-hidden="true"><i></i>' + logoMark(20) + '<i></i></span><span class="tk-tag">Handmade jewellery</span></div>';
+  }
   var ASSETS = window.TRINKET_ASSETS || { logo: "assets/trinket-logo.jpg", banner: "assets/trinket-banner.jpg" };
   var IG_DEFAULT = "trinket116";
   function igName(h) {
@@ -158,7 +174,7 @@
     var pics = S.products.filter(function (p) { return p.active !== false; }).sort(function (a, b) { return (b.views || 0) - (a.views || 0); }).slice(0, 6);
     root.innerHTML =
       '<header class="hdr"><div class="wrap">' +
-        '<a class="wordmark" href="#" data-act="home" aria-label="Trinket by Sheela Daniel, home"><span class="wm">Trinket</span><span class="wb">by Sheela Daniel</span></a>' +
+        '<a class="wordmark with-mark" href="#" data-act="home" aria-label="Trinket by Sheela Daniel, home">' + logoMark(46) + '<span class="wm">Trinket</span><span class="wb">by Sheela Daniel</span></a>' +
         '<nav class="navcats" aria-label="Categories">' + CATS.map(function (c) { return '<button data-act="cat" data-cat="' + c.id + '" aria-pressed="false">' + c.label + "</button>"; }).join("") + "</nav>" +
         '<div class="hdr-actions">' +
           '<button class="iconbtn" data-act="find" aria-label="Search">' + I("search") + "</button>" +
@@ -172,7 +188,7 @@
         "<h1>Little treasures, made to be <em>loved</em>.</h1>" +
         '<p class="lead">Handpicked sparkle for every day and every celebration. Offers are applied for you automatically.</p>' +
         '<div class="ctas"><button class="btn btn-primary" data-act="shopnow">Shop the collection ' + I("right", 18) + "</button></div>" +
-      '</div><div class="hero-art"><img src="' + ASSETS.banner + '" alt="Trinket"></div></div></section>' +
+      '</div><div class="hero-art">' + logoLockup() + '</div></div></section>' +
       '<section class="cats"><div class="wrap"><div class="cat-circles" aria-label="Shop by category">' +
         CATS.map(function (c) {
           var p = S.products.filter(function (x) { return x.category === c.id && x.active !== false; }).sort(function (a, b) { return (b.featured ? 1 : 0) - (a.featured ? 1 : 0); })[0];
@@ -190,7 +206,7 @@
         '<a class="btn btn-line" href="' + esc(ig) + '" target="_blank" rel="noopener">' + I("instagram", 18) + " Open Instagram</a></div>" +
         (pics.length ? '<div class="insta-grid">' : '<div class="insta-grid" hidden>') + pics.map(function (p) { return '<a href="' + esc(ig) + '" target="_blank" rel="noopener" aria-label="' + esc(p.name) + ' on Instagram"><img src="' + img(p) + '" alt="" loading="lazy"></a>'; }).join("") + "</div></div></section>" +
       '<footer class="foot"><div class="wrap">' +
-        '<div><a class="wordmark" href="#" data-act="home"><span class="wm">Trinket</span><span class="wb">by Sheela Daniel</span></a></div>' +
+        '<div><a class="wordmark with-mark" href="#" data-act="home">' + logoMark(46) + '<span class="wm">Trinket</span><span class="wb">by Sheela Daniel</span></a></div>' +
         '<div><h4>Help</h4><ul><li><a href="policies.html#shipping">Shipping</a></li><li><a href="policies.html#returns">Returns &amp; refunds</a></li><li><a href="policies.html#terms">Terms</a></li><li><a href="policies.html#privacy">Privacy</a></li></ul></div>' +
         '<div><h4>Contact</h4><ul>' + (st.email ? '<li style="font-size:14px">' + esc(st.email) + "</li>" : "") +
           '<li><a href="' + esc(ig) + '" target="_blank" rel="noopener">' + I("instagram", 15) + " Instagram</a></li></ul></div>" +
